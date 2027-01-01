@@ -148,6 +148,17 @@ main.container{max-width:48rem}
 </article>
 
 <article>
+  <header><strong>Menu</strong></header>
+  <label><input id="menu" type="checkbox" role="switch"> Show Daylight in the menu of Home, Settings and Stats (experimental)</label>
+  <p class="muted"><small>The device restarts when you change this. Should it not run properly with the menu entry, it switches the entry off again by itself within one or two restarts.</small></p>
+  <p id="menuCrash" hidden><small><strong>The menu entry was switched off automatically</strong> because the device did not run properly with it. Please pass this line on: <code id="menuCrashText"></code></small></p>
+  <footer>
+    <button type="button" id="menuBtn" class="secondary" onclick="saveMenu()">Save</button>
+    <small id="menuMsg" class="muted"></small>
+  </footer>
+</article>
+
+<article>
   <header><strong>Firmware update</strong></header>
   <div id="otaBox" hidden>
     <dl class="kv">
@@ -200,6 +211,7 @@ var lastStatus=null;
 
 function render(s){
   lastStatus=s; if(window.showRunning) showRunning();
+  showCrash(s);
   var st=$('stState'); st.className='badge';
   if(s.state==='day'||s.state==='polarDay'){st.classList.add('b-day');st.textContent=(s.state==='polarDay'?'polar day':'daylight');}
   else if(s.state==='night'||s.state==='polarNight'){st.classList.add('b-night');st.textContent=(s.state==='polarNight'?'polar night':'dark');}
@@ -224,6 +236,7 @@ function fillForm(c){
   for(var i=0;i<sel.options.length;i++){ if(Math.abs(parseFloat(sel.options[i].value)-c.altitude)<0.01){sel.selectedIndex=i;found=true;break;} }
   if(!found){ var o=document.createElement('option'); o.value=alt; o.textContent=alt+'° (custom)'; sel.appendChild(o); sel.value=alt; }
   $('setOffset').value=c.setOffset; $('riseOffset').value=c.riseOffset; $('ntp').value=c.ntp||'';
+  $('menu').checked=!!c.menu;
 }
 
 function fetchStatus(q){
@@ -283,6 +296,22 @@ function saveLocation(){
 function saveTimeServer(){
   $('ntpMsg').textContent='Saving...';
   post({ntp:$('ntp').value||'pool.ntp.org'}, $('ntpMsg'),'Saved.');
+}
+
+function saveMenu(){
+  $('menuMsg').textContent='Saving...';
+  post({menu:$('menu').checked}, $('menuMsg'),'Saved. The device restarts, this page reloads in 20 seconds.')
+    .then(function(){ if(/^Saved/.test($('menuMsg').textContent)) setTimeout(function(){ location.reload(); },20000); });
+}
+
+var crashShown=false;
+function showCrash(s){
+  if(!s.crash){ $('menuCrash').hidden=true; crashShown=false; return; }
+  if(crashShown) return;
+  crashShown=true;
+  fetch(API+'/api/daylight_crash',{cache:'no-store'}).then(function(r){ return r.text(); })
+    .then(function(t){ $('menuCrashText').textContent=t; $('menuCrash').hidden=false; })
+    .catch(function(){ crashShown=false; });
 }
 
 function setOverride(mode){ post({override:mode},$('stReason'),'Override set.'); }
@@ -376,8 +405,9 @@ var device=null, otaFile=null, otaTag='';
 function tagNumber(t){ var m=/(\d+)\s*$/.exec(t||''); return m?parseInt(m[1],10):null; }
 
 function setupOta(){
-  // the board name comes from the stock interface, which only answers on port 80
-  if(ON_FALLBACK||API) return;
+  // The board name and the upload address belong to the stock interface, which
+  // only answers on port 80. That works whether or not the menu entry is on.
+  if(ON_FALLBACK) return;
   fetch('/api/get_current_config',{cache:'no-store'})
     .then(function(r){ if(!r.ok) throw new Error(); return r.json(); })
     .then(function(j){

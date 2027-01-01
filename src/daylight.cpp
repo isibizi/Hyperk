@@ -48,8 +48,10 @@
 #include <ESPAsyncWebServer.h>
 #if defined(ARDUINO_ARCH_ESP8266)
     #include <Updater.h>
+    #include <user_interface.h>   // rst_info, REASON_*
 #else
     #include <Update.h>
+    #include <esp_system.h>       // esp_reset_reason
 #endif
 #include "sun_calc.h"
 #include "daylight_page.h"
@@ -78,6 +80,7 @@ namespace {
         int16_t riseOffsetMin = 0;
         int16_t setOffsetMin = 0;
         uint8_t overrideMode = OVERRIDE_AUTO;
+        bool    menu = false;              // add Daylight to the menu of the stock pages (hook into port 80)
         char    label[64] = "";
         char    ntp[48] = "pool.ntp.org";
     };
@@ -135,6 +138,15 @@ namespace {
     AsyncWebServer* server = nullptr;       // own fallback server on port 8080
     AsyncWebServer* mainServer = nullptr;   // the Hyperk server on port 80, see the hook below
 
+    // The menu entry on the stock pages is optional and guards itself, see startMenu().
+    constexpr const char* TRIAL_FILE = "/daylight_trial";
+    constexpr const char* CRASH_FILE = "/daylight_crash.txt";
+    constexpr uint32_t TRIAL_MS = 30000;
+    bool menuActive = false;
+    bool trialRunning = false;
+    uint32_t trialStart = 0;
+    char crashText[200] = "";   // why the menu entry was switched off, empty if it was not
+
     #if defined(ARDUINO_ARCH_ESP32)
         portMUX_TYPE cfgMux = portMUX_INITIALIZER_UNLOCKED;
         inline void lockCfg()   { portENTER_CRITICAL(&cfgMux); }
@@ -180,6 +192,7 @@ namespace {
         DaylightConfig tmp = dst;
 
         if (!o["enabled"].isNull()) tmp.enabled = o["enabled"].as<bool>();
+        if (!o["menu"].isNull()) tmp.menu = o["menu"].as<bool>();
 
         if (!o["lat"].isNull()) {
             double v = o["lat"].as<double>();
@@ -245,6 +258,7 @@ namespace {
         o["setOffset"] = c.setOffsetMin;
         o["override"] = overrideName(c.overrideMode);
         o["ntp"] = c.ntp;
+        o["menu"] = c.menu;
     }
 
     bool loadConfig() {
@@ -443,9 +457,12 @@ namespace {
 
         n = strlen(body);
         snprintf(body + n, bodySize - n,
-            "},\"timeSynced\":%s,\"now\":%lu,\"state\":\"%s\",\"blocked\":%s,\"reason\":\"%s\","
+            ",\"menu\":%s},\"menuActive\":%s,\"crash\":%s,\"timeSynced\":%s,\"now\":%lu,\"state\":\"%s\",\"blocked\":%s,\"reason\":\"%s\","
             "\"sunrise\":%lu,\"sunset\":%lu,\"nextChange\":%lu,\"sim\":%s,"
             "\"fw\":\"%s\",\"build\":\"%s\",\"uptime\":%lu,\"freeHeap\":%lu}",
+            c.menu ? "true" : "false",
+            menuActive ? "true" : "false",
+            crashText[0] ? "true" : "false",
             st.timeSynced ? "true" : "false",
             (unsigned long)(st.now > 0 ? st.now : 0),
             stateName(st),
@@ -568,6 +585,7 @@ namespace {
         String v;
 
         if (paramText(request, "enabled", v)) dst.enabled = (v == "1" || v == "true");
+        if (paramText(request, "menu", v)) dst.menu = (v == "1" || v == "true");
         if (paramText(request, "clearLocation", v) && (v == "1" || v == "true")) {
             dst.lat = NAN;
             dst.lon = NAN;
@@ -733,6 +751,13 @@ namespace {
         s->on("/api/daylight", HTTP_POST, handleConfigPost);
         s->on("/api/daylight_update", HTTP_POST, handleUpdateResult, handleUpdateUpload);
 
+        s->on("/api/daylight_crash", HTTP_GET, [](AsyncWebServerRequest* request) {
+            AsyncWebServerResponse* response = request->beginResponse(200, "text/plain", crashText);
+            response->addHeader("Cache-Control", "no-store");
+            addCors(request, response);
+            request->send(response);
+        });
+
         // The page calls this before it uploads a firmware, here or to the stock
         // /ota address: seconds=120 stops the LED stream for that long, seconds=0
         // lets it through again.
@@ -812,6 +837,78 @@ namespace {
     }
 }
 
+namespace {
+    /**
+     * @brief True if the chip says the last restart was a crash. "why" gets what
+     * the chip knows about it, on the ESP8266 the exception cause and address.
+     */
+    bool crashedLastTime(String& why) {
+        #if defined(ARDUINO_ARCH_ESP8266)
+            const rst_info* info = ESP.getResetInfoPtr();
+            why = ESP.getResetInfo();
+            return info != nullptr && (info->reason == REASON_WDT_RST || info->reason == REASON_EXCEPTION_RST || info->reason == REASON_SOFT_WDT_RST);
+        #else
+            const esp_reset_reason_t r = esp_reset_reason();
+            why = "reset reason ";
+            why += (int)r;
+            return r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT;
+        #endif
+    }
+
+    /**
+     * @brief Switch the menu entry on, if it is configured and did not fail before.
+     *
+     * The entry needs the hook into the closed port 80 server, which cannot be
+     * tested without the device at hand. So the hook is on trial every time: a
+     * marker file is written before it is set up and removed after 30 seconds of
+     * running. If the marker is still there at the next start, or the chip
+     * reports a crash, the entry is switched off for good and the reason kept for
+     * the settings page. The device then runs as it does without the entry.
+     */
+    void startMenu() {
+        if (File f = LittleFS.open(CRASH_FILE, "r")) {
+            const size_t n = f.readBytes(crashText, sizeof(crashText) - 1);
+            crashText[n] = '\0';
+            f.close();
+        }
+
+        const bool unfinished = LittleFS.exists(TRIAL_FILE);
+        if (!cfg.menu) {
+            if (unfinished) LittleFS.remove(TRIAL_FILE);
+            return;
+        }
+
+        String why;
+        const bool crashed = crashedLastTime(why);
+        if (crashed || unfinished) {
+            String text = crashed ? "crash: " : "restart within 30 s: ";
+            text += why;
+            text += " | " APP_VERSION " " HYPERK_DAYLIGHT_BUILD;
+            strlcpy(crashText, text.c_str(), sizeof(crashText));
+            if (File f = LittleFS.open(CRASH_FILE, "w")) {
+                f.print(crashText);
+                f.close();
+            }
+            LittleFS.remove(TRIAL_FILE);
+            cfg.menu = false;
+            saveConfig(cfg);
+            return;
+        }
+
+        if (File f = LittleFS.open(TRIAL_FILE, "w")) {
+            f.print('1');
+            f.close();
+        } else {
+            return;   // without the marker there is no safety net, so no hook either
+        }
+        trialRunning = true;
+        trialStart = millis();
+
+        setupMainServer();
+        menuActive = (mainServer != nullptr);
+    }
+}
+
 // Linker hook, see -Wl,--wrap in platformio.ini. The backend creates the port 80
 // server and offers no way to reach it, but it has to call AsyncWebServer::begin()
 // from the open web server library. That call lands here and hands over the
@@ -831,14 +928,24 @@ void Daylight::begin() {
     loadConfig();
     startNtp(cfg.ntp);
     setupWebServer();
-    setupMainServer();
+    startMenu();
     refresh(true);
 }
 
 void Daylight::loop() {
     if (rebootRequested) {
         rebootRequested = false;
+        if (trialRunning) {
+            // a restart after a firmware upload is not a failed trial
+            trialRunning = false;
+            LittleFS.remove(TRIAL_FILE);
+        }
         Manager::scheduleReboot(1500);
+    }
+
+    if (trialRunning && (uint32_t)(millis() - trialStart) > TRIAL_MS) {
+        trialRunning = false;
+        LittleFS.remove(TRIAL_FILE);
     }
 
     if (hasPending) {
@@ -846,10 +953,20 @@ void Daylight::loop() {
         DaylightConfig c = pendingCfg;
         hasPending = false;
         const bool ntpChanged = strcmp(c.ntp, cfg.ntp) != 0;
+        const bool menuChanged = c.menu != cfg.menu;
         cfg = c;
         unlockCfg();
 
         saveConfig(c);
+        if (menuChanged) {
+            // The hook is set up at start only. A deliberate change is a fresh start
+            // for the trial: no marker, and an earlier failure is forgotten.
+            trialRunning = false;
+            LittleFS.remove(TRIAL_FILE);
+            LittleFS.remove(CRASH_FILE);
+            crashText[0] = '\0';
+            Manager::scheduleReboot(1500);
+        }
         // cfg has static storage: lwIP keeps the pointer we hand to configTime()
         if (ntpChanged) startNtp(cfg.ntp);
         loggedNoTime = false;

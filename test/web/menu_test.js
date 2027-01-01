@@ -53,9 +53,10 @@ const DAYLIGHT_PAGE = fromHeader('HTML');
 const SHELL_PAGE = fromHeader('SHELL');
 
 // ---- the stand-in device ----
-const state = { posts: [], ota: [], uploads: [], fallbackHits: 0, paused: 0, events: [] };
-const config = { enabled: true, lat: 48.137, lon: 11.575, label: 'Munich, Bavaria, Germany', altitude: -6, riseOffset: 0, setOffset: 0, override: 'auto', ntp: 'pool.ntp.org' };
-const status = () => JSON.stringify({ config, timeSynced: true, now: 1798800000, state: 'night', blocked: false, reason: 'night',
+const state = { posts: [], ota: [], uploads: [], fallbackHits: 0, paused: 0, events: [], crash: '' };
+const config = { enabled: true, lat: 48.137, lon: 11.575, label: 'Munich, Bavaria, Germany', altitude: -6, riseOffset: 0, setOffset: 0, override: 'auto', ntp: 'pool.ntp.org', menu: false };
+// the hooked device has the menu entry switched on, the other one has not
+const status = (hooked) => JSON.stringify({ config: Object.assign({}, config, hooked ? { menu: true } : {}), menuActive: !!hooked, crash: !hooked && !!state.crash, timeSynced: true, now: 1798800000, state: 'night', blocked: false, reason: 'night',
   sunrise: 1798786800, sunset: 1798819200, nextChange: 1798786800, sim: false, fw: '0.0.6', build: RUNNING_BUILD, uptime: 100, freeHeap: 30000 });
 const stockConfig = { config: { board: 'esp8266', architecture: 'ESP8266', version: '0.0.6', apMode: false, segments: [], deviceName: 'hyperk' } };
 const stats = { UPTIME: 2794, LIVE: 1, VERSION: '0.0.6', DEVICE: 'hyperk', IP: '10.0.0.2', RSSI: -66, HEAP: 30000, ARCH: 'ESP8266', FPS: 39, SKIPPED: 6, LED_DRIVERS: [[0, 0]] };
@@ -84,13 +85,14 @@ function device({ hooked, fallback }) {
 
     if (hooked || fallback) {
       if (p === '/api/ping') return send(200, 'text/plain', 'ok', cors());
-      if (p === '/api/daylight' && req.method === 'GET') return send(200, 'application/json', status(), cors());
+      if (p === '/api/daylight' && req.method === 'GET') return send(200, 'application/json', status(hooked), cors());
       if (p === '/api/daylight' && req.method === 'POST') {
         const form = new URLSearchParams((await body(req)).toString());
         state.posts.push({ port: req.socket.localPort, form: Object.fromEntries(form) });
         for (const [k, v] of form) if (k in config) config[k] = (v === 'true') ? true : (v === 'false') ? false : v;
         return send(200, 'application/json', '{"ok":true}', cors());
       }
+      if (p === '/api/daylight_crash') return send(200, 'text/plain', hooked ? '' : state.crash, cors());
       if (p === '/api/daylight_pause' && req.method === 'POST') {
         state.paused = Number(new URLSearchParams((await body(req)).toString()).get('seconds'));
         state.events.push('pause ' + state.paused);
@@ -275,7 +277,29 @@ async function shot(page, name) {
   await page.goto(plain + '/daylight.html', { waitUntil: 'networkidle' });
   await page.waitForFunction(() => document.getElementById('stState').textContent === 'dark', null, { timeout: 5000 }).catch(() => {});
   check('the daylight page falls back to the API on port 8080', (await page.textContent('#stState')) === 'dark', await page.textContent('#stState'));
-  check('and offers only the upload by hand', !(await page.isVisible('#otaBox')) && (await page.isVisible('#fwFile')));
+  check('the menu switch is off and no failure is reported', !(await page.isChecked('#menu')) && !(await page.isVisible('#menuCrash')));
+  await page.waitForSelector('#otaBox', { state: 'visible', timeout: 5000 }).catch(() => {});
+  check('the update button is offered all the same', (await page.isVisible('#otaBox')) && (await page.textContent('#otaBoard')) === 'ESP8266 (esp8266)');
+  manifest = { tag: 'daylight-v18', files };
+  state.events.length = 0; state.ota.length = 0;
+  await page.click('#otaCheckBtn');
+  await page.waitForSelector('#otaInstallBtn', { state: 'visible' });
+  await page.click('#otaInstallBtn');
+  await page.waitForFunction(() => /successful|failed|lost/i.test(document.getElementById('otaMsg').textContent));
+  check('and installs with the LED stream paused', same(state.events, ['pause 240', 'ota while paused']) && state.ota.length === 1 && /Update successful/.test(await page.textContent('#otaMsg')), [state.events, await page.textContent('#otaMsg')]);
+
+  console.log('Menu switch');
+  await page.check('#menu');
+  await page.click('#menuBtn');
+  await page.waitForFunction(() => /^Saved|^Error/.test(document.getElementById('menuMsg').textContent));
+  const menuPost = state.posts[state.posts.length - 1];
+  check('switching it on is sent to the device', menuPost && menuPost.form.menu === 'true' && /restarts/.test(await page.textContent('#menuMsg')), menuPost);
+  config.menu = false;   // the device took it back after a crash
+  state.crash = 'crash: Fatal exception:28 flag:2 (EXCEPTION) epc1:0x40201234 | 0.0.6 daylight-v20';
+  await page.goto(plain + '/daylight.html', { waitUntil: 'networkidle' });
+  await page.waitForSelector('#menuCrash', { state: 'visible', timeout: 5000 }).catch(() => {});
+  check('a failed trial is shown with its reason', (await page.isVisible('#menuCrash')) && (await page.textContent('#menuCrashText')) === state.crash && !(await page.isChecked('#menu')), await page.textContent('#menuCrashText'));
+  state.crash = '';
   await page.goto('http://localhost:' + FALLBACK + '/', { waitUntil: 'networkidle' });
   await page.waitForFunction(() => document.getElementById('stState').textContent === 'dark', null, { timeout: 5000 }).catch(() => {});
   check('the page on port 8080 itself works', (await page.textContent('#stState')) === 'dark' && same(await menu(page), FULL_MENU));

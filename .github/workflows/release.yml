@@ -112,6 +112,20 @@ jobs:
           eval "$CMD"
           ls -la release/
 
+      # Function addresses of the ESP8266 build. With them a crash address reported
+      # by a device can be traced to a function. Must never stop a release.
+      - name: List the symbols of the ESP8266 build
+        if: contains(matrix.boards, 'esp8266')
+        run: |
+          NM=$(ls ~/.platformio/packages/toolchain-xtensa*/bin/xtensa-lx106-elf-nm 2>/dev/null | head -n 1)
+          ELF=$(ls .pio/build/esp8266/*.elf 2>/dev/null | head -n 1)
+          if [ -n "$NM" ] && [ -n "$ELF" ]; then
+            "$NM" -n -C "$ELF" | grep -i ' [tw] ' > release/symbols_esp8266.txt || true
+            wc -l release/symbols_esp8266.txt || true
+          else
+            echo "no symbol list: nm=$NM elf=$ELF"
+          fi
+
       - name: "Upload firmware - ${{ matrix.group }}"
         uses: actions/upload-artifact@v7
         with:
@@ -151,7 +165,7 @@ jobs:
 
           ### Settings
 
-          After flashing, open `http://hyperk.local/` and pick **Daylight** in the menu.
+          After flashing, open `http://hyperk.local/daylight.html`.
           Search your place, choose when it counts as dark, switch the rule on and save.
           The running version is printed in the page header.
 
@@ -196,7 +210,9 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: Hyperk Daylight ${{ needs.meta.outputs.tag }}
           body_path: notes.md
-          files: release/*
+          files: |
+            release/*.bin
+            release/*.uf2
           draft: false
           prerelease: false
           generate_release_notes: true
@@ -213,6 +229,7 @@ jobs:
         run: |
           mkdir firmware
           cp release/OTA_*.bin firmware/
+          cp release/symbols_*.txt firmware/ 2>/dev/null || true
           cd firmware
           python3 -c "import json,os; json.dump({'tag': os.environ['TAG'], 'files': [{'name': n, 'size': os.path.getsize(n)} for n in sorted(os.listdir('.')) if n.endswith('.bin')]}, open('latest.json', 'w'), indent=1)"
           cat latest.json
