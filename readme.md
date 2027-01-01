@@ -25,9 +25,9 @@ It is a filter, not a light switch. The LEDs light up because HyperHDR sends a p
 
 ### Settings page
 
-Open **`http://hyperk.local/daylight.html`**, no port needed. The page is also served directly by this firmware at `http://hyperk.local:8080/`, which is the address to fall back on if the first one ever stops working. Both are the same page, and both use the styling, the dark theme and the navigation bar of the main Hyperk interface.
+Open **`http://hyperk.local/`** and pick **Daylight** in the menu at the top. Every page of the interface carries the same menu, Home, Settings, Stats and Daylight, so you can switch between the stock settings and the daylight settings at any time without typing a port. The daylight page uses the styling, the dark theme and the navigation bar of the main Hyperk interface.
 
-The page carries links back to Home and Settings. The other direction is not possible: the pages of the main interface are compiled into the closed part of the firmware and cannot be given an extra link, so reach the daylight page by its own address or a bookmark.
+The pages of the main interface are compiled into the closed part of the firmware and cannot be edited. This fork therefore hooks into the web server underneath them and adds the Daylight entry to their menu while the page loads. Should that ever fail, for example after a change in a future upstream version, the stock pages still open as before, just without the extra entry, and the daylight page stays reachable at `http://hyperk.local:8080/`. That address is a fallback only and is not needed in daily use.
 
 | Card | What you do there |
 | :--- | :--- |
@@ -35,7 +35,7 @@ The page carries links back to Home and Settings. The other direction is not pos
 | Location | Search a place and pick it from the list, then save. The name comes from the search and cannot be edited, so it always matches the coordinates behind it. A preview shows the resulting sun times. |
 | Rules | Switch the whole feature on, pick when it counts as dark, and shift both edges by minutes. |
 | Time server | The NTP server the clock comes from. Only worth touching if your network blocks the public ones. |
-| Firmware update | Pick a `.bin` file and flash it. The stock interface on port 80 cannot do this, it only installs releases from the upstream project. |
+| Firmware update | Press Check to look for a newer release of this fork, then Install Update. The page picks the file built for your board by itself. A `.bin` file can also be uploaded by hand. The update on the stock Settings page installs the upstream firmware instead, which has no daylight control. |
 
 The place search runs in your browser against the free Open-Meteo geocoding service, so the device itself needs no internet access beyond NTP.
 
@@ -57,13 +57,13 @@ Each card saves on its own, so a change to the rules does not touch the location
 | `GET /api/daylight` | Status as JSON. Add `?at=<unix epoch>` to ask what the rule would do at another moment, or `?lat=&lon=&altitude=` to try a location without saving it. |
 | `POST /api/daylight` | Takes the same fields as ordinary form parameters, for example `override=block` or `lat=48.14&lon=11.58`. `clearLocation=1` forgets the stored place; the settings page has no button for that because a new search simply replaces it. |
 | `GET /api/ping` | Answers `ok`. Useful to check that the device responds at all. |
+| `POST /api/daylight_update` | Takes a firmware file as a normal file upload, in the form field `update`. |
 
-The API stays on port 8080 because the port 80 server belongs to the closed part of the firmware and cannot be given new routes. It answers the page served from port 80 as well, and accepts only the device's own address as the origin.
-| `POST /update` | Takes a firmware file as a normal file upload. |
+The API answers on port 80 like the rest of the interface. The same API is available on port 8080 as a fallback, where it accepts only the device's own address as the origin.
 
 ### Installing it the first time
 
-The interface on port 80 belongs to the upstream project and offers no file picker, so the very first install needs one of these two routes.
+The stock firmware offers no file picker, so the very first install needs one of these two routes.
 
 **Over the network.** The device does accept an upload on its own `/ota` address, the interface simply never offers it. Download `OTA_Hyperk_<version>_esp8266.bin` from the release page and send it, replacing the address with your device and the size with the real byte size of the file you downloaded:
 
@@ -82,7 +82,7 @@ The file name must contain the board name, `esp8266`, and the size must match th
 esptool --chip esp8266 --port /dev/ttyUSB0 write_flash 0x0 Hyperk_0.0.6_esp8266.bin
 ```
 
-Afterwards every update goes through the **Firmware update** card on `http://hyperk.local:8080/`.
+Afterwards every update goes through the **Firmware update** card on the Daylight page.
 
 ### Building a release
 
@@ -151,7 +151,7 @@ Includes support for multi-segment (board-dependent), power-relay control, and H
 | UDP DDP | 4048 | DDP listener |
 | UDP RealTime | 21324 | Real-time stream listener |
 | UDP Raw RGB | 5568 | Raw color stream listener |
-| Daylight UI | 8080 | Location based day/night control (this fork) |
+| Daylight UI fallback | 8080 | The daylight page and its API, in case port 80 does not offer them (this fork) |
   
 <small>LEDs turn off automatically 6.5s after stream loss.</small>
 

@@ -2,8 +2,9 @@
 #
 # Everything under data/ is embedded by web_embedder.py and served by the Hyperk
 # web server on port 80, so the settings page becomes reachable as
-# http://<device>/daylight.html without naming a port. The page keeps its own
-# copy on port 8080; the header stays the single place to edit it.
+# http://<device>/daylight.html without naming a port, even if the hook into that
+# server (src/daylight.cpp) should not take. The header stays the single place to
+# edit the page.
 #
 # Must run before web_embedder.py.
 

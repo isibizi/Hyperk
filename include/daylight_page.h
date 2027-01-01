@@ -1,8 +1,12 @@
 // File: include/daylight_page.h
 //
-// Configuration page for the daylight gate, served on port 8080.
+// Configuration page for the daylight gate. Served by the Hyperk web server on
+// port 80 as /daylight.html and, as a fallback, on port 8080.
 // Uses the same Pico CSS stylesheet as the main Hyperk GUI (loaded from port 80),
 // so the page looks like part of the regular interface.
+//
+// DAYLIGHT_SHELL_HTML is what the stock pages (Home, Settings, Stats) are wrapped
+// in: it fetches the untouched stock page and adds the Daylight entry to its menu.
 
 #pragma once
 #include <Arduino.h>
@@ -25,7 +29,7 @@ static const char DAYLIGHT_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
 (function(){
   var l=document.createElement('link');
   l.rel='stylesheet';
-  l.href=location.protocol+'//'+location.hostname+'/css/hyperk.css';
+  l.href=(location.port==='8080'?location.protocol+'//'+location.hostname:'')+'/css/hyperk.css';
   l.onload=function(){
     var icon=getComputedStyle(document.documentElement).getPropertyValue('--app-icon').match(/data:[^")]+/);
     if(icon) document.getElementById('app-favicon').href=icon[0];
@@ -63,6 +67,7 @@ main.container{max-width:48rem}
   <ul>
     <li><a id="navHome" href="/">Home</a></li>
     <li><a id="navSettings" href="/">Settings</a></li>
+    <li><a id="navStats" href="/">Stats</a></li>
     <li><a href="#" aria-current="page">Daylight</a></li>
   </ul>
 </nav>
@@ -144,11 +149,23 @@ main.container{max-width:48rem}
 
 <article>
   <header><strong>Firmware update</strong></header>
-  <p class="muted"><small>The main Hyperk page can only install updates from the official release server. Here you can upload a firmware file yourself, for example <code>OTA_Hyperk_0.0.6_esp8266.bin</code> from your own release page.</small></p>
+  <div id="otaBox" hidden>
+    <dl class="kv">
+      <dt>Running</dt><dd id="otaRunning">-</dd>
+      <dt>Board</dt><dd id="otaBoard">-</dd>
+    </dl>
+    <p class="muted" style="margin-top:.8rem"><small>Installs the newest release of this fork, with the file made for this board. The update on the Settings page installs the upstream firmware instead, which has no daylight control.</small></p>
+    <button type="button" id="otaCheckBtn" onclick="checkUpdate()">Check</button>
+    <button type="button" id="otaInstallBtn" onclick="installUpdate()" style="display:none">Install Update</button>
+    <progress id="otaProgress" value="0" max="100" style="display:none"></progress>
+    <small id="otaMsg" class="muted" style="display:block;margin-top:.5em"></small>
+    <hr>
+  </div>
+  <p class="muted"><small>Or upload a firmware file yourself, for example <code>OTA_Hyperk_0.0.6_esp8266.bin</code> from the release page.</small></p>
   <input id="fwFile" type="file" accept=".bin">
   <button type="button" id="fwBtn" class="secondary" onclick="uploadFirmware()">Upload and flash</button>
   <progress id="fwProgress" value="0" max="100" style="display:none"></progress>
-  <small id="fwMsg" class="muted">Do not switch off the device during the update.</small>
+  <small id="fwMsg" class="muted" style="display:block;margin-top:.5em">Do not switch off the device during the update.</small>
 </article>
 
 </main>
@@ -156,20 +173,33 @@ main.container{max-width:48rem}
 <script>
 var $=function(id){return document.getElementById(id);};
 
-// Served from port 8080 by this firmware, or from port 80 by the Hyperk web
-// server. In the second case the API still lives on 8080.
-var API=(location.port==='8080')?'':(location.protocol+'//'+location.hostname+':8080');
+// Normally everything is on port 80: this page, its API and the stock pages.
+// Port 8080 is the fallback. The page can be opened there directly, and if the
+// API does not answer on port 80 the page switches over to 8080 by itself.
+var ON_FALLBACK=(location.port==='8080');
+var FALLBACK=location.protocol+'//'+location.hostname+':8080';
+var API='';
 var cfg=null;
-var mainGui=location.protocol+'//'+location.hostname+'/';
-$('navHome').href=mainGui+'index.html';
-$('navSettings').href=mainGui+'settings.html';
+// the stock pages are on the same address, except when this page was opened on the fallback port
+var mainGui=ON_FALLBACK?(location.protocol+'//'+location.hostname+'/'):'/';
+$('navHome').href=mainGui+'index.html?d=1';
+$('navSettings').href=mainGui+'settings.html?d=1';
+$('navStats').href=mainGui+'stats.html?d=1';
+
+function findApi(){
+  if(ON_FALLBACK) return Promise.resolve();
+  return fetch('/api/ping',{cache:'no-store'})
+    .then(function(r){ return r.ok?r.text():''; })
+    .then(function(t){ if(t!=='ok') API=FALLBACK; })
+    .catch(function(){ API=FALLBACK; });
+}
 
 function fmt(epoch){ if(!epoch) return '-'; return new Date(epoch*1000).toLocaleString('en-GB',{weekday:'short',hour:'2-digit',minute:'2-digit',hour12:false}); }
 
 var lastStatus=null;
 
 function render(s){
-  lastStatus=s;
+  lastStatus=s; if(window.showRunning) showRunning();
   var st=$('stState'); st.className='badge';
   if(s.state==='day'||s.state==='polarDay'){st.classList.add('b-day');st.textContent=(s.state==='polarDay'?'polar day':'daylight');}
   else if(s.state==='night'||s.state==='polarNight'){st.classList.add('b-night');st.textContent=(s.state==='polarNight'?'polar night':'dark');}
@@ -314,7 +344,7 @@ function uploadFirmware(){
   $('fwMsg').textContent='Uploading '+f.name+' ('+Math.round(f.size/1024)+' kB). Do not switch off the device.';
   var fd=new FormData(); fd.append('update',f,f.name);
   var x=new XMLHttpRequest();
-  x.open('POST',API+'/update',true);
+  x.open('POST',API+'/api/daylight_update',true);
   x.upload.onprogress=function(e){ if(e.lengthComputable){ bar.value=Math.round(e.loaded/e.total*100); } };
   x.onload=function(){
     $('fwBtn').disabled=false;
@@ -325,9 +355,125 @@ function uploadFirmware(){
   x.send(fd);
 }
 
-refresh(true);
-setInterval(function(){refresh(false);},10000);
+// ---- Update from the releases of this fork ---------------------------------
+// The release workflow puts the OTA files and latest.json on the "firmware"
+// branch. raw.githubusercontent.com allows a web page to read them, which the
+// release download links do not.
+var FW_BASE='https://raw.githubusercontent.com/isibizi/Hyperk/firmware/';
+var device=null, otaFile=null, otaTag='';
+
+function tagNumber(t){ var m=/(\d+)\s*$/.exec(t||''); return m?parseInt(m[1],10):null; }
+
+function setupOta(){
+  // the board name comes from the stock interface, which only answers on port 80
+  if(ON_FALLBACK||API) return;
+  fetch('/api/get_current_config',{cache:'no-store'})
+    .then(function(r){ if(!r.ok) throw new Error(); return r.json(); })
+    .then(function(j){
+      var c=j.config||j;
+      if(!c.board) return;
+      device=c;
+      $('otaBoard').textContent=(c.architecture||c.board)+' ('+String(c.board).toLowerCase()+')';
+      showRunning();
+      $('otaBox').hidden=false;
+    })
+    .catch(function(){});
+}
+
+function showRunning(){
+  if(!device) return;
+  var build=lastStatus&&lastStatus.build;
+  $('otaRunning').textContent=(device.version||'?')+(build?' / '+build:'');
+}
+
+function checkUpdate(){
+  var msg=$('otaMsg'), btn=$('otaInstallBtn');
+  btn.style.display='none'; otaFile=null;
+  msg.textContent='Checking...';
+  fetch(FW_BASE+'latest.json?t='+Date.now(),{cache:'no-store'})
+    .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
+    .then(function(m){
+      var suffix='_'+String(device.board).toLowerCase()+'.bin';
+      var f=(m.files||[]).filter(function(x){ return x.name.indexOf('OTA_')===0 && x.name.toLowerCase().slice(-suffix.length)===suffix; })[0];
+      if(!f){ msg.textContent='Release '+m.tag+' has no firmware for this board ('+suffix.slice(1)+').'; return; }
+      var mine=tagNumber(lastStatus&&lastStatus.build), theirs=tagNumber(m.tag);
+      if(mine!==null&&theirs!==null&&mine===theirs){ msg.textContent='Up to date ('+m.tag+').'; return; }
+      otaFile=f; otaTag=m.tag;
+      var older=(mine!==null&&theirs!==null&&theirs<mine);
+      msg.textContent=older?('Available: '+m.tag+'. Warning: this is older than the running version.'):('New update available: '+m.tag);
+      btn.textContent=older?'Downgrade Firmware':'Install Update';
+      btn.style.display='';
+    })
+    .catch(function(e){ msg.textContent='Could not read the release list ('+e.message+'). This browser needs internet access.'; });
+}
+
+function installUpdate(){
+  if(!otaFile) return;
+  if(!confirm('Install '+otaTag+' ('+otaFile.name+') on this device?')) return;
+  var msg=$('otaMsg'), bar=$('otaProgress'), f=otaFile;
+  function fail(text){ bar.style.display='none'; $('otaCheckBtn').disabled=false; $('otaInstallBtn').style.display=''; msg.textContent=text+' The device keeps its current firmware.'; }
+  $('otaCheckBtn').disabled=true; $('otaInstallBtn').style.display='none';
+  msg.textContent='Downloading '+f.name+'...';
+  fetch(FW_BASE+encodeURIComponent(f.name)+'?t='+Date.now(),{cache:'no-store'})
+    .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.blob(); })
+    .then(function(blob){
+      if(f.size&&blob.size!==f.size) throw new Error('size mismatch, got '+blob.size+' of '+f.size+' bytes');
+      bar.style.display='block'; bar.value=0;
+      msg.textContent='Uploading to the device. Do not switch it off.';
+      var fd=new FormData(); fd.append('update',blob,'firmware.bin');
+      var x=new XMLHttpRequest();
+      // the stock upload address checks that name, board and size fit this device
+      x.open('POST','/ota',true);
+      x.setRequestHeader('hyperk-ota-firmware-size',blob.size);
+      x.setRequestHeader('hyperk-ota-firmware-name',f.name);
+      x.upload.onprogress=function(e){ if(e.lengthComputable){ bar.value=Math.round(e.loaded/e.total*100); msg.textContent='Flashing: '+bar.value+'%'; } };
+      x.onload=function(){
+        if(x.status===200){ $('otaCheckBtn').disabled=false; msg.textContent='Update successful. The device is rebooting, reload this page in about 30 seconds.'; }
+        else fail('Flash failed: '+(x.responseText||x.status)+'.');
+      };
+      x.onerror=function(){ fail('Connection lost during upload.'); };
+      x.send(fd);
+    })
+    .catch(function(e){ fail('Download failed ('+e.message+').'); });
+}
+
+findApi().then(function(){
+  refresh(true);
+  setupOta();
+  setInterval(function(){refresh(false);},10000);
+});
 </script>
 </body>
 </html>
 )HTML";
+
+// Wrapper for the stock pages. Served in place of /index.html, /settings.html and
+// /stats.html unless the request carries "raw". Different delimiter than the page
+// above on purpose: export_daylight_page.py collects every R"HTML( piece.
+static const char DAYLIGHT_SHELL_HTML[] PROGMEM = R"SHELL(<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hyperk</title>
+<style>html{background:#13171f}</style>
+</head>
+<body>
+<script>
+(function(){
+  var raw=location.pathname+(location.search?location.search+'&':'?')+'raw=1';
+  fetch(raw).then(function(r){
+    if(!r.ok) throw new Error();
+    return r.text();
+  }).then(function(t){
+    // own menu links without the long lived cache of the stock pages
+    t=t.replace(/href="\/(index|settings|stats)\.html[^"]*"/g,'href="/$1.html?d=1"');
+    t=t.replace(/(<li><a href="\/stats\.html[^"]*">Stats<\/a><\/li>)/,
+      '$1\n      <li><a href="/daylight.html?d=)SHELL" HYPERK_DAYLIGHT_BUILD R"SHELL(">Daylight</a></li>');
+    document.open(); document.write(t); document.close();
+  }).catch(function(){ location.replace(raw); });
+})();
+</script>
+</body>
+</html>
+)SHELL";

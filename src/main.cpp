@@ -183,7 +183,7 @@ void setup() {
         udpRAW.begin(5568);
         Log::SERIAL_LOG("Raw RGB color stream listener started on port 5568");
 
-        // Daylight gate: location based day/night detection + config UI on port 8080
+        // Daylight gate: location based day/night detection + config UI
         Daylight::begin();
     }
 

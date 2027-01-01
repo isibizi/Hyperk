@@ -5,8 +5,9 @@ name: Release Daylight Firmware
 #   1. Change the tag name in .github/daylight-release-tag and push.
 #   2. Push a tag "daylight-v*".
 #   3. Actions -> "Release Daylight Firmware" -> Run workflow.
-# OTA_Hyperk_<version>_<board>.bin goes into the Firmware update card of the
-# settings page on port 8080; the plain .bin/.uf2 is for a first flash over USB.
+# OTA_Hyperk_<version>_<board>.bin is what the Firmware update card of the
+# settings page installs; the plain .bin/.uf2 is for a first flash over USB.
+# The OTA files are also put on the "firmware" branch for the update button.
 
 on:
   push:
@@ -150,7 +151,7 @@ jobs:
 
           ### Settings
 
-          After flashing, open `http://hyperk.local:8080/` or `http://<device-ip>:8080/`.
+          After flashing, open `http://hyperk.local/` and pick **Daylight** in the menu.
           Search your place, choose when it counts as dark, switch the rule on and save.
           The running version is printed in the page header.
 
@@ -167,8 +168,10 @@ jobs:
 
           ### Installing
 
-          Already running a build from this fork? Use the **Firmware update** card on
-          `http://hyperk.local:8080/`, pick `OTA_Hyperk_<version>_<board>.bin` and flash.
+          Already running a build from this fork? Open the **Daylight** page, and in the
+          **Firmware update** card press Check and then Install Update. Builds up to
+          daylight-v17 have no such button: there, upload `OTA_Hyperk_<version>_<board>.bin`
+          by hand on `http://hyperk.local:8080/`.
 
           Coming from the stock firmware? Its interface has no file picker, so use one
           of these instead. Over the network, with the board name and the real byte
@@ -199,3 +202,23 @@ jobs:
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # The Firmware update card of the settings page reads these files. A web page
+      # cannot download release assets, but it can read raw.githubusercontent.com.
+      # The branch holds one commit with the newest release only.
+      - name: Publish the OTA files for the update button
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          mkdir firmware
+          cp release/OTA_*.bin firmware/
+          cd firmware
+          python3 -c "import json,os; json.dump({'tag': os.environ['TAG'], 'files': [{'name': n, 'size': os.path.getsize(n)} for n in sorted(os.listdir('.')) if n.endswith('.bin')]}, open('latest.json', 'w'), indent=1)"
+          cat latest.json
+          git init -q -b firmware
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Firmware $TAG"
+          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" firmware

@@ -29,7 +29,7 @@
 #include "daylight.h"
 #include "main.h"
 
-// The feature needs the async web server (second instance on port 8080) and the
+// The feature needs the async web server (hook into port 80, fallback on port 8080) and the
 // configTime() NTP API which ESP8266 and ESP32 share. Other targets get inert stubs.
 #if defined(HYPERK_DAYLIGHT) && defined(USE_ASYNC_WEBSERWER) && (defined(ARDUINO_ARCH_ESP8266) || defined(ARDUINO_ARCH_ESP32))
     #define DAYLIGHT_ACTIVE 1
@@ -114,7 +114,8 @@ namespace {
     volatile bool updateStarted = false;
     volatile bool rebootRequested = false;
 
-    AsyncWebServer* server = nullptr;
+    AsyncWebServer* server = nullptr;       // own fallback server on port 8080
+    AsyncWebServer* mainServer = nullptr;   // the Hyperk server on port 80, see the hook below
 
     #if defined(ARDUINO_ARCH_ESP32)
         portMUX_TYPE cfgMux = portMUX_INITIALIZER_UNLOCKED;
@@ -684,26 +685,75 @@ namespace {
         if (ok) rebootRequested = true;   // actual reboot is scheduled from loop()
     }
 
-    void setupWebServer() {
-        server = new AsyncWebServer(DAYLIGHT_PORT);
+    void sendPage(AsyncWebServerRequest* request) {
+        AsyncWebServerResponse* response = request->beginResponse(200, "text/html",
+            (const uint8_t*)DAYLIGHT_HTML, sizeof(DAYLIGHT_HTML) - 1);
+        response->addHeader("Cache-Control", "no-cache");
+        request->send(response);
+    }
 
-        server->on("/", HTTP_GET, [](AsyncWebServerRequest* request) {
-            AsyncWebServerResponse* response = request->beginResponse(200, "text/html",
-                (const uint8_t*)DAYLIGHT_HTML, sizeof(DAYLIGHT_HTML) - 1);
-            response->addHeader("Cache-Control", "no-cache");
-            request->send(response);
-        });
+    void sendShell(AsyncWebServerRequest* request) {
+        AsyncWebServerResponse* response = request->beginResponse(200, "text/html",
+            (const uint8_t*)DAYLIGHT_SHELL_HTML, sizeof(DAYLIGHT_SHELL_HTML) - 1);
+        response->addHeader("Cache-Control", "no-cache");
+        request->send(response);
+    }
 
-        server->on("/api/ping", HTTP_GET, [](AsyncWebServerRequest* request) {
+    /**
+     * @brief The JSON API and the firmware upload, the same on both servers.
+     */
+    void addApi(AsyncWebServer* s) {
+        s->on("/api/ping", HTTP_GET, [](AsyncWebServerRequest* request) {
             request->send(200, "text/plain", "ok");
         });
 
-        server->on("/api/daylight", HTTP_GET, handleStatus);
-        server->on("/api/daylight", HTTP_POST, handleConfigPost);
+        s->on("/api/daylight", HTTP_GET, handleStatus);
+        s->on("/api/daylight", HTTP_POST, handleConfigPost);
+        s->on("/api/daylight_update", HTTP_POST, handleUpdateResult, handleUpdateUpload);
+    }
 
+    /**
+     * @brief Put the daylight page, its API and the extra menu entry on the Hyperk
+     * web server on port 80.
+     *
+     * That server lives in the closed backend, which serves its pages from the
+     * "not found" handler. Handlers registered here are asked first. The three
+     * stock pages are answered with a small wrapper that fetches the untouched
+     * page (marked with "raw", which falls through to the backend) and adds the
+     * Daylight entry to its menu. If the wrapper fails, the browser is sent to the
+     * untouched page, so the stock interface cannot be locked out.
+     */
+    void setupMainServer() {
+        if (mainServer == nullptr) {
+            Log::SERIAL_LOG("Daylight: port 80 server not found, staying on port ", DAYLIGHT_PORT);
+            return;
+        }
+
+        addApi(mainServer);
+        mainServer->on("/daylight.html", HTTP_GET, sendPage);
+
+        static const char* const STOCK_PAGES[] = { "/index.html", "/settings.html", "/stats.html" };
+        for (const char* url : STOCK_PAGES) {
+            mainServer->on(url, HTTP_GET, sendShell).setFilter([](AsyncWebServerRequest* request) {
+                return !request->hasParam("raw");
+            });
+        }
+        mainServer->rewrite("/", "/index.html");
+
+        Log::SERIAL_LOG("Daylight: menu entry and API added to the port 80 server");
+    }
+
+    void setupWebServer() {
+        server = new AsyncWebServer(DAYLIGHT_PORT);
+
+        server->on("/", HTTP_GET, sendPage);
+        addApi(server);
+
+        // address used by the page of earlier builds, which a browser may still have cached
         server->on("/update", HTTP_POST, handleUpdateResult, handleUpdateUpload);
 
         server->on("/api/daylight", HTTP_OPTIONS, handlePreflight);
+        server->on("/api/daylight_update", HTTP_OPTIONS, handlePreflight);
         server->on("/update", HTTP_OPTIONS, handlePreflight);
 
         server->onNotFound([](AsyncWebServerRequest* request) {
@@ -715,10 +765,26 @@ namespace {
     }
 }
 
+// Linker hook, see -Wl,--wrap in platformio.ini. The backend creates the port 80
+// server and offers no way to reach it, but it has to call AsyncWebServer::begin()
+// from the open web server library. That call lands here and hands over the
+// instance. begin() is a member function, "self" is its this pointer.
+extern "C" {
+    void __real__ZN14AsyncWebServer5beginEv(AsyncWebServer* self);
+
+    void __wrap__ZN14AsyncWebServer5beginEv(AsyncWebServer* self) {
+        if (self != server && mainServer == nullptr) {
+            mainServer = self;
+        }
+        __real__ZN14AsyncWebServer5beginEv(self);
+    }
+}
+
 void Daylight::begin() {
     loadConfig();
     startNtp(cfg.ntp);
     setupWebServer();
+    setupMainServer();
     refresh(true);
 }
 

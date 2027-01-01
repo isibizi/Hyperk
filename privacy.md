@@ -18,3 +18,11 @@ We use **Cloudflare Web Analytics** to monitor performance. It is a privacy-firs
 
 Processing is based on legitimate interest (Art. 6(1)(f) GDPR) to deliver update functionality.  
 Last updated: February 2026
+## Daylight fork
+
+The notes above describe the upstream project and its update function on the Settings page. The **Daylight** page of this fork works differently:
+
+* **Check** and **Install Update** make your browser read the release files of this fork from `raw.githubusercontent.com` (GitHub). No Cloudflare Worker is involved, and the device itself contacts nobody.
+* The place search sends the name you type from your browser to the Open-Meteo geocoding service.
+
+Nothing is contacted until you press one of these buttons.
