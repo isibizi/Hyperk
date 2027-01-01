@@ -28,7 +28,7 @@ It is a filter, not a light switch. The LEDs light up because HyperHDR sends a p
 
 Open the interface of the device as usual, `http://hyperk.local/`, and choose **Daylight** in the menu. The direct address is `http://hyperk.local/daylight.html`. The page uses the styling, the dark theme and the navigation bar of the main Hyperk interface.
 
-The pages of the main interface are compiled into the closed part of the firmware and cannot be edited. The firmware therefore hooks into the web server underneath them and adds a **Daylight** entry to their menu while a page loads, so Home, Settings, Stats and Daylight link to each other. There is one interface on one address; earlier builds of this fork had a second one on port 8080, which is gone. Every stock page can still be opened untouched by adding `?raw=1` to its address.
+The pages of the main interface are compiled into the closed part of the firmware and cannot be edited. The firmware therefore hooks into the web server underneath them and adds a **Daylight** entry to their menu while a page loads, so Home, Settings, Stats and Daylight link to each other. There is one interface on one address. Every stock page can still be opened untouched by adding `?raw=1` to its address.
 
 A browser keeps the pages of the stock interface for a long time. If it knew the device before this firmware, it may show the old menu once more; reload the page and the entry is there.
 
@@ -38,7 +38,7 @@ A browser keeps the pages of the stock interface for a long time. If it knew the
 | Location | Search a place and pick it from the list, then save. The name comes from the search and cannot be edited, so it always matches the coordinates behind it. A preview shows the resulting sun times. |
 | Rules | Switch the whole feature on, pick when it counts as dark, and shift both edges by minutes. |
 | Time server | The NTP server the clock comes from. Only worth touching if your network blocks the public ones. |
-| Firmware update | Press Check to look for a newer release of this fork, then Install Update. The page picks the file built for your board by itself; the browser downloads it from GitHub and hands it to the device, so the browser needs internet access. A `.bin` file can also be uploaded by hand. The update on the stock Settings page installs the upstream firmware instead, which has no daylight control. |
+| Firmware update | Press Check to look for a newer release of this fork, then Install Update. The page picks the file built for your board by itself; the browser downloads it from GitHub and hands it to the device, so the browser needs internet access. If the newest release is already running, the button reads Install again and writes it once more. A `.bin` file can also be uploaded by hand. The update on the stock Settings page installs the upstream firmware instead, which has no daylight control. |
 
 The place search runs in your browser against the free Open-Meteo geocoding service, so the device itself needs no internet access beyond NTP.
 
@@ -50,7 +50,7 @@ Each card saves on its own, so a change to the rules does not touch the location
 
 - Set the static colour in the main interface to black, otherwise the LEDs show that colour instead of going dark during the day.
 - Without a time sync or without a location the firmware stays out of the way and the LEDs behave exactly as before.
-- During a firmware update the LEDs go dark. The device drops the picture stream for that time, because an ESP8266 cannot show the TV picture and take an upload at once. They come back by themselves after the restart.
+- During a firmware update the LEDs go dark. The page first waits about ten seconds, with a countdown, until they are off, and only then sends the firmware. The device drops the picture stream for that time, because an ESP8266 cannot show the TV picture and take an upload at once. They come back by themselves after the restart.
 - Only the network stream is gated. USB serial streaming and switching the device on through Home Assistant are unaffected.
 - Built for ESP8266 and ESP32 boards with the async web server. On the ESP32-S2 and the Pico the feature is compiled out and those boards behave exactly as before.
 
@@ -91,7 +91,7 @@ Afterwards every update goes through the **Firmware update** card on the Dayligh
 
 ### Building a release
 
-Change the first line of `.github/daylight-release-tag` to a new tag such as `daylight-v19` and push. The workflow builds **every supported board**, the ESP8266, the whole ESP32 family, the custom boards and the Pico, and publishes them together under **Releases**. Pushing a tag named `daylight-v*` or starting **Actions → Release Daylight Firmware → Run workflow** does the same.
+Change the first line of `.github/daylight-release-tag` to a new tag such as `daylight-v20` and push. The workflow builds **every supported board**, the ESP8266, the whole ESP32 family, the custom boards and the Pico, and publishes them together under **Releases**. Pushing a tag named `daylight-v*` or starting **Actions → Release Daylight Firmware → Run workflow** does the same.
 
 > [!NOTE]
 > The **ESP32-C2** is currently not built. It is the only board PlatformIO compiles through ESP-IDF, and that builder is incompatible with SCons 4.9 and newer, so the link step fails with `No module named 'SCons.Tool.FortranCommon'`. The cause is upstream, not in this code, and pinning an older SCons did not help. The board is left out of both workflows for now. To try it again, add a group with `boards: "esp32c2"` back to the matrix in `.github/workflows/build.yml` and `release.yml`.
@@ -103,7 +103,7 @@ python3 test/web/extract_stock_pages.py 0.0.6 /tmp/stock
 node test/web/menu_test.js /tmp/stock
 ```
 
-To try a build on one board first, use a tag such as `daylight-v19-test1` and add the line `only: esp8266` to the file. That builds this board alone and publishes it as a pre-release. Devices on a regular release are not offered it; a device that runs a test build is offered the next test build and the next regular release.
+To try a build on one board first, use a tag such as `daylight-v20-test1` and add the line `only: esp8266` to the file. That builds this board alone and publishes it as a pre-release. Devices on a regular release are not offered it; a device that runs a test build is offered the next test build and the next regular release.
 
 The workflow also inspects the finished ESP8266 image (`scripts/check_entry_points.py`) and stops if a function starts with data instead of code or the hook into the web server is missing. A faulty image of that kind once made the device restart forever without any build error.
 

@@ -296,6 +296,7 @@ var previewTimer=null;
 function preview(){
   clearTimeout(previewTimer);
   previewTimer=setTimeout(function(){
+    if(updating) return;
     var lat=parseFloat($('lat').value), lon=parseFloat($('lon').value);
     if(isNaN(lat)||isNaN(lon)){ $('preview').textContent=''; return; }
     var q=API+'/api/daylight?lat='+lat+'&lon='+lon+'&altitude='+$('altitude').value+'&setOffset='+($('setOffset').value||0)+'&riseOffset='+($('riseOffset').value||0);
