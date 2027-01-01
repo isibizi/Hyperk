@@ -1,4 +1,4 @@
 daylight-v20-test1
 # First line = release tag. Change it (e.g. daylight-v21) and push to build and publish a new release.
-# Test build of one board only: keep the next line. Remove it for a real release of all boards.
+# Test build of a single board: keep the next line. Remove it for a real release of all boards.
 only: esp8266

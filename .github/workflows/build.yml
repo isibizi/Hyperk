@@ -12,19 +12,23 @@ jobs:
     permissions:
       contents: read
     outputs:
-      only: ${{ steps.only.outputs.only }}
+      matrix: ${{ steps.only.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
       - id: only
         run: |
           ONLY=$(grep -m 1 '^only:' .github/daylight-release-tag 2>/dev/null | cut -d: -f2 | tr -d '[:space:]' || true)
-          echo "only=$ONLY" >> "$GITHUB_OUTPUT"
           echo "Boards: ${ONLY:-all}"
+          if [ -n "$ONLY" ]; then
+            MATRIX="[{\"group\":\"Test_$ONLY\",\"boards\":\"$ONLY\"}]"
+          else
+            MATRIX='[{"group":"ModernESP_C3_C5_C6","boards":"esp32c3 esp32c5 esp32c6"},{"group":"ModernESP_S2","boards":"esp32s2"},{"group":"ModernESP_S3","boards":"esp32s3"},{"group":"ClassicESP","boards":"esp32 esp32-eth01 esp8266"},{"group":"CustomBoards","boards":"esp32-GLEDOPTO_GL_C_616WL esp32-GLEDOPTO_GL_C_615WL esp32-DOMRAEM_WLE_ADM esp32-IOTORERO_ETHERNET"},{"group":"Pico","boards":"pico pico2"}]'
+          fi
+          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
 
   build:
     name: "${{ matrix.group }}"
     needs: meta
-    if: needs.meta.outputs.only == '' || contains(format(' {0} ', matrix.boards), format(' {0} ', needs.meta.outputs.only))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -32,25 +36,7 @@ jobs:
     strategy:
       fail-fast: false   # let every board group report its own result
       matrix:
-        include:
-          - group: ModernESP_C3_C5_C6
-            boards: "esp32c3 esp32c5 esp32c6"
-            cache_extra: ""
-          - group: ModernESP_S2
-            boards: "esp32s2"
-            cache_extra: ""
-          - group: ModernESP_S3
-            boards: "esp32s3"
-            cache_extra: ""
-          - group: ClassicESP
-            boards: "esp32 esp32-eth01 esp8266"
-            cache_extra: ""
-          - group: CustomBoards
-            boards: "esp32-GLEDOPTO_GL_C_616WL esp32-GLEDOPTO_GL_C_615WL esp32-DOMRAEM_WLE_ADM esp32-IOTORERO_ETHERNET"
-            cache_extra: "" 
-          - group: Pico
-            boards: "pico pico2"
-            cache_extra: ""
+        include: ${{ fromJSON(needs.meta.outputs.matrix) }}
 
     steps:
       - name: Checkout code
@@ -68,7 +54,6 @@ jobs:
             ~/.platformio/packages
             ~/.platformio/platforms
             .ccache
-            ${{ matrix.cache_extra }}
           key: pio2-${{ matrix.group }}-${{ hashFiles('platformio.ini') }}
           restore-keys: |
             pio2-${{ matrix.group }}-
@@ -84,7 +69,7 @@ jobs:
 
       - name: Build ${{ matrix.group }}
         run: |
-          ENVS="${{ needs.meta.outputs.only || matrix.boards }}"
+          ENVS="${{ matrix.boards }}"
           CMD="pio run -j 2"
           for env in $ENVS; do
             CMD="$CMD -e $env"

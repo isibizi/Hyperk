@@ -33,6 +33,7 @@ jobs:
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       only: ${{ steps.tag.outputs.only }}
+      matrix: ${{ steps.tag.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
 
@@ -57,11 +58,16 @@ jobs:
           fi
           echo "only=$ONLY" >> "$GITHUB_OUTPUT"
           echo "Boards: ${ONLY:-all}"
+          if [ -n "$ONLY" ]; then
+            MATRIX="[{\"group\":\"Test_$ONLY\",\"boards\":\"$ONLY\"}]"
+          else
+            MATRIX='[{"group":"ModernESP_C3_C5_C6","boards":"esp32c3 esp32c5 esp32c6"},{"group":"ModernESP_S2","boards":"esp32s2"},{"group":"ModernESP_S3","boards":"esp32s3"},{"group":"ClassicESP","boards":"esp32 esp32-eth01 esp8266"},{"group":"CustomBoards","boards":"esp32-GLEDOPTO_GL_C_616WL esp32-GLEDOPTO_GL_C_615WL esp32-DOMRAEM_WLE_ADM esp32-IOTORERO_ETHERNET"},{"group":"Pico","boards":"pico pico2"}]'
+          fi
+          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
 
   build:
     name: "${{ matrix.group }}"
     needs: meta
-    if: needs.meta.outputs.only == '' || contains(format(' {0} ', matrix.boards), format(' {0} ', needs.meta.outputs.only))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -69,19 +75,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - group: ModernESP_C3_C5_C6
-            boards: "esp32c3 esp32c5 esp32c6"
-          - group: ModernESP_S2
-            boards: "esp32s2"
-          - group: ModernESP_S3
-            boards: "esp32s3"
-          - group: ClassicESP
-            boards: "esp32 esp32-eth01 esp8266"
-          - group: CustomBoards
-            boards: "esp32-GLEDOPTO_GL_C_616WL esp32-GLEDOPTO_GL_C_615WL esp32-DOMRAEM_WLE_ADM esp32-IOTORERO_ETHERNET"
-          - group: Pico
-            boards: "pico pico2"
+        include: ${{ fromJSON(needs.meta.outputs.matrix) }}
 
     steps:
       - uses: actions/checkout@v7
@@ -116,7 +110,7 @@ jobs:
           # shown in the header of the settings page so the running build is identifiable
           PLATFORMIO_BUILD_FLAGS: -DHYPERK_DAYLIGHT_BUILD=\"${{ needs.meta.outputs.tag }}\"
         run: |
-          BOARDS="${{ needs.meta.outputs.only || matrix.boards }}"
+          BOARDS="${{ matrix.boards }}"
           CMD="pio run -j 2"
           for env in $BOARDS; do
             CMD="$CMD -e $env"
@@ -127,7 +121,7 @@ jobs:
       # Function addresses of the ESP8266 build. With them a crash address reported
       # by a device can be traced to a function. Must never stop a release.
       - name: List the symbols of the ESP8266 build
-        if: contains(format(' {0} ', matrix.boards), ' esp8266 ') && (needs.meta.outputs.only == '' || needs.meta.outputs.only == 'esp8266')
+        if: contains(format(' {0} ', matrix.boards), ' esp8266 ')
         run: |
           NM=$(ls ~/.platformio/packages/toolchain-xtensa*/bin/xtensa-lx106-elf-nm 2>/dev/null | head -n 1)
           ELF=$(ls .pio/build/esp8266/*.elf 2>/dev/null | head -n 1)
