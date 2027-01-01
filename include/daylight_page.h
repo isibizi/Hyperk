@@ -150,7 +150,7 @@ main.container{max-width:48rem}
 <article>
   <header><strong>Menu</strong></header>
   <label><input id="menu" type="checkbox" role="switch"> Show Daylight in the menu of Home, Settings and Stats (experimental)</label>
-  <p class="muted"><small>The device restarts when you change this. Should it not run properly with the menu entry, it switches the entry off again by itself within one or two restarts.</small></p>
+  <p class="muted"><small>The device restarts when you change this. If a page still shows the old menu afterwards, reload it once. Should it not run properly with the menu entry, it switches the entry off again by itself within one or two restarts.</small></p>
   <p id="menuCrash" hidden><small><strong>The menu entry was switched off automatically</strong> because the device did not run properly with it. Please pass this line on: <code id="menuCrashText"></code></small></p>
   <footer>
     <button type="button" id="menuBtn" class="secondary" onclick="saveMenu()">Save</button>
@@ -193,9 +193,38 @@ var API='';
 var cfg=null;
 // the stock pages are on the same address, except when this page was opened on the fallback port
 var mainGui=ON_FALLBACK?(location.protocol+'//'+location.hostname+'/'):'/';
-$('navHome').href=mainGui+'index.html?d=1';
-$('navSettings').href=mainGui+'settings.html?d=1';
-$('navStats').href=mainGui+'stats.html?d=1';
+// The stock pages tell the browser to keep them for a year. With the menu entry
+// on, the same page must come with the extra entry, so it gets an address of its
+// own ("m") that the browser has never stored without it.
+function setNav(menuOn){
+  var q=menuOn?'?m=1':'';
+  $('navHome').href=mainGui+'index.html'+q;
+  $('navSettings').href=mainGui+'settings.html'+q;
+  $('navStats').href=mainGui+'stats.html'+q;
+}
+setNav(false);
+
+// After the entry was switched on or off, the browser may still hold the pages
+// the other way round, and it would show them without asking the device. Fetch
+// the usual addresses once more so the stored copies match what the device
+// serves now. Done once per change, remembered in this browser.
+function syncStockPages(s){
+  if(ON_FALLBACK||API) return;
+  var now=s.menuActive?'on':'off', key='hyperkDaylightMenu', before=null;
+  try{ before=localStorage.getItem(key); }catch(e){ return; }
+  if(before===now) return;
+  try{ localStorage.setItem(key,now); }catch(e){}
+  if(before===null&&now==='off') return;
+  var list=['/'];
+  ['index','settings','stats'].forEach(function(p){
+    ['','?v='+encodeURIComponent(s.fw||''),'?m=1','?d=1'].forEach(function(q){ list.push('/'+p+'.html'+q); });
+  });
+  (function next(){
+    var u=list.shift(); if(!u) return;
+    fetch(u,{cache:'reload'}).catch(function(){}).then(next);
+  })();
+}
+var navSet=false;
 
 function findApi(){
   if(ON_FALLBACK) return Promise.resolve();
@@ -212,6 +241,7 @@ var lastStatus=null;
 function render(s){
   lastStatus=s; if(window.showRunning) showRunning();
   showCrash(s);
+  if(!navSet){ navSet=true; setNav(!!s.menuActive&&!ON_FALLBACK); syncStockPages(s); }
   var st=$('stState'); st.className='badge';
   if(s.state==='day'||s.state==='polarDay'){st.classList.add('b-day');st.textContent=(s.state==='polarDay'?'polar day':'daylight');}
   else if(s.state==='night'||s.state==='polarNight'){st.classList.add('b-night');st.textContent=(s.state==='polarNight'?'polar night':'dark');}
@@ -399,7 +429,12 @@ function uploadFirmware(){
 // The release workflow puts the OTA files and latest.json on the "firmware"
 // branch. raw.githubusercontent.com allows a web page to read them, which the
 // release download links do not.
-var FW_BASE='https://raw.githubusercontent.com/isibizi/Hyperk/firmware/';
+// Test builds ("-test" in the name) have a branch of their own, so that they
+// follow each other and a regular device never picks one up.
+function fwBase(){
+  var test=/-test/.test((lastStatus&&lastStatus.build)||'');
+  return 'https://raw.githubusercontent.com/isibizi/Hyperk/'+(test?'firmware-test':'firmware')+'/';
+}
 var device=null, otaFile=null, otaTag='';
 
 function tagNumber(t){ var m=/(\d+)\s*$/.exec(t||''); return m?parseInt(m[1],10):null; }
@@ -431,7 +466,7 @@ function checkUpdate(){
   var msg=$('otaMsg'), btn=$('otaInstallBtn');
   btn.style.display='none'; otaFile=null;
   msg.textContent='Checking...';
-  fetch(FW_BASE+'latest.json?t='+Date.now(),{cache:'no-store'})
+  fetch(fwBase()+'latest.json?t='+Date.now(),{cache:'no-store'})
     .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
     .then(function(m){
       var suffix='_'+String(device.board).toLowerCase()+'.bin';
@@ -455,7 +490,7 @@ function installUpdate(){
   function fail(text){ pauseStream(0); bar.style.display='none'; $('otaCheckBtn').disabled=false; $('otaInstallBtn').style.display=''; msg.textContent=text+' The device keeps its current firmware.'; }
   $('otaCheckBtn').disabled=true; $('otaInstallBtn').style.display='none';
   msg.textContent='Downloading '+f.name+'...';
-  fetch(FW_BASE+encodeURIComponent(f.name)+'?t='+Date.now(),{cache:'no-store'})
+  fetch(fwBase()+encodeURIComponent(f.name)+'?t='+Date.now(),{cache:'no-store'})
     .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.blob(); })
     .then(function(blob){
       if(f.size&&blob.size!==f.size) throw new Error('size mismatch, got '+blob.size+' of '+f.size+' bytes');
@@ -511,8 +546,9 @@ static const char DAYLIGHT_SHELL_HTML[] PROGMEM = R"SHELL(<!DOCTYPE html>
     if(!r.ok) throw new Error();
     return r.text();
   }).then(function(t){
-    // own menu links without the long lived cache of the stock pages
-    t=t.replace(/href="\/(index|settings|stats)\.html[^"]*"/g,'href="/$1.html?d=1"');
+    // Menu links with an address of their own. The browser keeps stock pages for
+    // a year, so an address it may hold without the entry must not be used.
+    t=t.replace(/href="\/(index|settings|stats)\.html[^"]*"/g,'href="/$1.html?m=1"');
     t=t.replace(/(<li><a href="\/stats\.html[^"]*">Stats<\/a><\/li>)/,
       '$1\n      <li><a href="/daylight.html?d=)SHELL" HYPERK_DAYLIGHT_BUILD R"SHELL(">Daylight</a></li>');
     document.open(); document.write(t); document.close();

@@ -53,7 +53,7 @@ const DAYLIGHT_PAGE = fromHeader('HTML');
 const SHELL_PAGE = fromHeader('SHELL');
 
 // ---- the stand-in device ----
-const state = { posts: [], ota: [], uploads: [], fallbackHits: 0, paused: 0, events: [], crash: '' };
+const state = { posts: [], ota: [], uploads: [], fallbackHits: 0, paused: 0, events: [], crash: '', gets: [] };
 const config = { enabled: true, lat: 48.137, lon: 11.575, label: 'Munich, Bavaria, Germany', altitude: -6, riseOffset: 0, setOffset: 0, override: 'auto', ntp: 'pool.ntp.org', menu: false };
 // the hooked device has the menu entry switched on, the other one has not
 const status = (hooked) => JSON.stringify({ config: Object.assign({}, config, hooked ? { menu: true } : {}), menuActive: !!hooked, crash: !hooked && !!state.crash, timeSynced: true, now: 1798800000, state: 'night', blocked: false, reason: 'night',
@@ -76,6 +76,7 @@ function device({ hooked, fallback }) {
       return origin === 'http://localhost:' + MAIN_PLAIN ? { 'Access-Control-Allow-Origin': origin } : {};
     };
     let p = url.pathname;
+    if (req.method === 'GET' && hooked) state.gets.push(url.pathname + url.search);
 
     if (fallback) {
       state.fallbackHits++;
@@ -206,6 +207,19 @@ async function shot(page, name) {
     await page.click('nav a:text-is("Daylight")');
     await page.waitForFunction(() => document.getElementById('stState')?.textContent === 'dark');
   }
+
+  console.log('Pages the browser kept from before the entry was switched on');
+  const kept = ['/', '/index.html?v=0.0.6', '/settings.html?v=0.0.6', '/stats.html?v=0.0.6', '/index.html?d=1'];
+  await page.waitForFunction(() => localStorage.getItem('hyperkDaylightMenu') === 'on');
+  await new Promise((r) => setTimeout(r, 1500));
+  check('are fetched again once, so they show the entry', kept.every((u) => state.gets.includes(u)), kept.filter((u) => !state.gets.includes(u)));
+  const links = await page.$$eval('nav ul:last-of-type li a', (a) => a.map((x) => x.getAttribute('href')));
+  check('menu links use their own address', links.slice(0, 3).every((h) => /\?m=1$/.test(h)), links);
+  state.gets.length = 0;
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForFunction(() => document.getElementById('stState').textContent === 'dark');
+  await new Promise((r) => setTimeout(r, 800));
+  check('and not on every visit', !state.gets.includes('/stats.html?v=0.0.6'), state.gets);
 
   console.log('Saving on the daylight page');
   state.fallbackHits = 0;
