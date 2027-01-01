@@ -47,6 +47,7 @@ Each card saves on its own, so a change to the rules does not touch the location
 
 - Set the static colour in the main interface to black, otherwise the LEDs show that colour instead of going dark during the day.
 - Without a time sync or without a location the firmware stays out of the way and the LEDs behave exactly as before.
+- During a firmware update the LEDs go dark. The device drops the picture stream for that time, because an ESP8266 cannot show the TV picture and take an upload at once. They come back by themselves after the restart.
 - Only the network stream is gated. USB serial streaming and switching the device on through Home Assistant are unaffected.
 - Built for ESP8266 and ESP32 boards with the async web server. On the ESP32-S2 and the Pico the feature is compiled out and those boards behave exactly as before.
 
@@ -57,6 +58,7 @@ Each card saves on its own, so a change to the rules does not touch the location
 | `GET /api/daylight` | Status as JSON. Add `?at=<unix epoch>` to ask what the rule would do at another moment, or `?lat=&lon=&altitude=` to try a location without saving it. |
 | `POST /api/daylight` | Takes the same fields as ordinary form parameters, for example `override=block` or `lat=48.14&lon=11.58`. `clearLocation=1` forgets the stored place; the settings page has no button for that because a new search simply replaces it. |
 | `GET /api/ping` | Answers `ok`. Useful to check that the device responds at all. |
+| `POST /api/daylight_pause` | `seconds=120` drops the LED stream for that long, at most 300, `seconds=0` lets it through again. The settings page calls it before an update. |
 | `POST /api/daylight_update` | Takes a firmware file as a normal file upload, in the form field `update`. |
 
 The API answers on port 80 like the rest of the interface. The same API is available on port 8080 as a fallback, where it accepts only the device's own address as the origin.

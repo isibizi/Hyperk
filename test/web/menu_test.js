@@ -53,7 +53,7 @@ const DAYLIGHT_PAGE = fromHeader('HTML');
 const SHELL_PAGE = fromHeader('SHELL');
 
 // ---- the stand-in device ----
-const state = { posts: [], ota: [], uploads: [], fallbackHits: 0 };
+const state = { posts: [], ota: [], uploads: [], fallbackHits: 0, paused: 0, events: [] };
 const config = { enabled: true, lat: 48.137, lon: 11.575, label: 'Munich, Bavaria, Germany', altitude: -6, riseOffset: 0, setOffset: 0, override: 'auto', ntp: 'pool.ntp.org' };
 const status = () => JSON.stringify({ config, timeSynced: true, now: 1798800000, state: 'night', blocked: false, reason: 'night',
   sunrise: 1798786800, sunset: 1798819200, nextChange: 1798786800, sim: false, fw: '0.0.6', build: RUNNING_BUILD, uptime: 100, freeHeap: 30000 });
@@ -91,7 +91,13 @@ function device({ hooked, fallback }) {
         for (const [k, v] of form) if (k in config) config[k] = (v === 'true') ? true : (v === 'false') ? false : v;
         return send(200, 'application/json', '{"ok":true}', cors());
       }
+      if (p === '/api/daylight_pause' && req.method === 'POST') {
+        state.paused = Number(new URLSearchParams((await body(req)).toString()).get('seconds'));
+        state.events.push('pause ' + state.paused);
+        return send(200, 'application/json', '{"ok":true}', cors());
+      }
       if (p === '/api/daylight_update' && req.method === 'POST') {
+        state.events.push('upload while ' + (state.paused ? 'paused' : 'streaming'));
         state.uploads.push({ port: req.socket.localPort, bytes: (await body(req)).length });
         return send(200, 'text/plain', 'Firmware written. The device is rebooting.', cors());
       }
@@ -111,6 +117,7 @@ function device({ hooked, fallback }) {
     if (p === '/api/stats') return send(200, 'application/json', JSON.stringify(stats));
     if (p === '/ota' && req.method === 'POST') {
       const data = await body(req);
+      state.events.push('ota while ' + (state.paused ? 'paused' : 'streaming'));
       state.ota.push({ name: req.headers['hyperk-ota-firmware-name'], size: req.headers['hyperk-ota-firmware-size'], hasPayload: data.includes(FIRMWARE) });
       return send(200, 'text/plain', 'OK');
     }
@@ -231,6 +238,7 @@ async function shot(page, name) {
   await page.waitForFunction(() => /successful|failed|lost/i.test(document.getElementById('otaMsg').textContent));
   const ota = state.ota[0];
   check('the file for this board is sent to the stock update address', ota && ota.name === 'OTA_Hyperk_0.0.6_esp8266.bin' && ota.size === String(FIRMWARE.length) && ota.hasPayload, ota);
+  check('the LED stream is paused before the upload starts', same(state.events, ['pause 240', 'ota while paused']), state.events);
   check('success is reported', /Update successful/.test(await page.textContent('#otaMsg')), await page.textContent('#otaMsg'));
 
   manifest = { tag: 'daylight-v18', files: files.map((f) => ({ name: f.name, size: f.size + 1 })) };
@@ -239,11 +247,15 @@ async function shot(page, name) {
   await page.click('#otaInstallBtn');
   await page.waitForFunction(() => /successful|failed|lost/i.test(document.getElementById('otaMsg').textContent));
   check('a damaged download is not sent to the device', state.ota.length === 1 && /size mismatch/.test(await page.textContent('#otaMsg')), await page.textContent('#otaMsg'));
+  await page.waitForFunction(() => true); await new Promise((r) => setTimeout(r, 300));
+  check('and the LED stream is released again', state.paused === 0, state.events);
 
   console.log('Upload by hand');
+  state.events.length = 0;
   await page.setInputFiles('#fwFile', { name: 'OTA_Hyperk_0.0.6_esp8266.bin', mimeType: 'application/octet-stream', buffer: FIRMWARE });
   await page.click('#fwBtn');
   await page.waitForFunction(() => /Done|Failed|lost/.test(document.getElementById('fwMsg').textContent));
+  check('pauses the LED stream first', same(state.events, ['pause 240', 'upload while paused']), state.events);
   check('goes through the normal address', state.uploads.length === 1 && state.uploads[0].port === MAIN && state.uploads[0].bytes > FIRMWARE.length, state.uploads);
 
   check('no script errors so far', problems.length === 0, problems);

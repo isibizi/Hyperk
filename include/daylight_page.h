@@ -335,24 +335,35 @@ function doSearch(){
 }
 $('search').addEventListener('keydown',function(e){ if(e.key==='Enter'){ e.preventDefault(); doSearch(); } });
 
+// A device that is busy showing the TV picture cannot take a firmware upload as
+// well. Ask it to drop the LED stream first and give it a moment to settle.
+function pauseStream(seconds){
+  return fetch(API+'/api/daylight_pause',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'seconds='+seconds})
+    .catch(function(){})
+    .then(function(){ return new Promise(function(done){ setTimeout(done,seconds?2500:0); }); });
+}
+
 function uploadFirmware(){
   var f=$('fwFile').files[0];
   if(!f){ $('fwMsg').textContent='Please choose a .bin file first.'; return; }
   if(!/\.bin$/i.test(f.name)){ $('fwMsg').textContent='This is not a .bin firmware file.'; return; }
   var bar=$('fwProgress'); bar.style.display='block'; bar.value=0;
   $('fwBtn').disabled=true;
-  $('fwMsg').textContent='Uploading '+f.name+' ('+Math.round(f.size/1024)+' kB). Do not switch off the device.';
-  var fd=new FormData(); fd.append('update',f,f.name);
-  var x=new XMLHttpRequest();
-  x.open('POST',API+'/api/daylight_update',true);
-  x.upload.onprogress=function(e){ if(e.lengthComputable){ bar.value=Math.round(e.loaded/e.total*100); } };
-  x.onload=function(){
-    $('fwBtn').disabled=false;
-    if(x.status===200){ $('fwMsg').textContent='Done. The device is rebooting, reload this page in about 30 seconds.'; }
-    else { bar.style.display='none'; $('fwMsg').textContent='Failed: '+(x.responseText||x.status)+'. The device keeps its current firmware.'; }
-  };
-  x.onerror=function(){ $('fwBtn').disabled=false; bar.style.display='none'; $('fwMsg').textContent='Connection lost during upload.'; };
-  x.send(fd);
+  $('fwMsg').textContent='Pausing the LEDs for the update...';
+  pauseStream(240).then(function(){
+    $('fwMsg').textContent='Uploading '+f.name+' ('+Math.round(f.size/1024)+' kB). Do not switch off the device.';
+    var fd=new FormData(); fd.append('update',f,f.name);
+    var x=new XMLHttpRequest();
+    x.open('POST',API+'/api/daylight_update',true);
+    x.upload.onprogress=function(e){ if(e.lengthComputable){ bar.value=Math.round(e.loaded/e.total*100); } };
+    x.onload=function(){
+      $('fwBtn').disabled=false;
+      if(x.status===200){ $('fwMsg').textContent='Done. The device is rebooting, reload this page in about 30 seconds.'; }
+      else { pauseStream(0); bar.style.display='none'; $('fwMsg').textContent='Failed: '+(x.responseText||x.status)+'. The device keeps its current firmware.'; }
+    };
+    x.onerror=function(){ pauseStream(0); $('fwBtn').disabled=false; bar.style.display='none'; $('fwMsg').textContent='Connection lost during upload. The device keeps its current firmware.'; };
+    x.send(fd);
+  });
 }
 
 // ---- Update from the releases of this fork ---------------------------------
@@ -411,13 +422,17 @@ function installUpdate(){
   if(!otaFile) return;
   if(!confirm('Install '+otaTag+' ('+otaFile.name+') on this device?')) return;
   var msg=$('otaMsg'), bar=$('otaProgress'), f=otaFile;
-  function fail(text){ bar.style.display='none'; $('otaCheckBtn').disabled=false; $('otaInstallBtn').style.display=''; msg.textContent=text+' The device keeps its current firmware.'; }
+  function fail(text){ pauseStream(0); bar.style.display='none'; $('otaCheckBtn').disabled=false; $('otaInstallBtn').style.display=''; msg.textContent=text+' The device keeps its current firmware.'; }
   $('otaCheckBtn').disabled=true; $('otaInstallBtn').style.display='none';
   msg.textContent='Downloading '+f.name+'...';
   fetch(FW_BASE+encodeURIComponent(f.name)+'?t='+Date.now(),{cache:'no-store'})
     .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.blob(); })
     .then(function(blob){
       if(f.size&&blob.size!==f.size) throw new Error('size mismatch, got '+blob.size+' of '+f.size+' bytes');
+      msg.textContent='Pausing the LEDs for the update...';
+      return pauseStream(240).then(function(){ return blob; });
+    })
+    .then(function(blob){
       bar.style.display='block'; bar.value=0;
       msg.textContent='Uploading to the device. Do not switch it off.';
       var fd=new FormData(); fd.append('update',blob,'firmware.bin');

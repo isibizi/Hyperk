@@ -114,6 +114,24 @@ namespace {
     volatile bool updateStarted = false;
     volatile bool rebootRequested = false;
 
+    // While a firmware upload runs the LED stream is discarded. An ESP8266 that
+    // receives and shows 40 frames a second has no room left for an upload, which
+    // then breaks off. 0 means "not paused".
+    volatile uint32_t pauseStartMs = 0;
+    volatile uint32_t pauseLengthMs = 0;
+    constexpr uint32_t MAX_PAUSE_S = 300;
+
+    void pauseStream(uint32_t seconds) {
+        if (seconds > MAX_PAUSE_S) seconds = MAX_PAUSE_S;
+        pauseStartMs = millis();
+        pauseLengthMs = seconds * 1000UL;
+    }
+
+    bool streamPaused() {
+        const uint32_t length = pauseLengthMs;
+        return length != 0 && (uint32_t)(millis() - pauseStartMs) < length;
+    }
+
     AsyncWebServer* server = nullptr;       // own fallback server on port 8080
     AsyncWebServer* mainServer = nullptr;   // the Hyperk server on port 80, see the hook below
 
@@ -632,6 +650,7 @@ namespace {
 
     void handleUpdateUpload(AsyncWebServerRequest*, const String& filename, size_t index, uint8_t* data, size_t len, bool final) {
         if (index == 0) {
+            pauseStream(MAX_PAUSE_S);   // also for uploads that did not ask first, such as curl
             updateFailed = false;
             updateStarted = true;
             Log::SERIAL_LOG("Daylight: firmware upload started: ", filename.c_str());
@@ -677,6 +696,7 @@ namespace {
         }
 
         const bool ok = !updateFailed && !Update.hasError();
+        if (!ok) pauseStream(0);   // give the picture back, the device keeps running
         AsyncWebServerResponse* response = request->beginResponse(ok ? 200 : 400, "text/plain",
             ok ? "Firmware written. The device is rebooting." : "Firmware update failed. The device keeps the current firmware.");
         response->addHeader("Connection", "close");
@@ -712,6 +732,24 @@ namespace {
         s->on("/api/daylight", HTTP_GET, handleStatus);
         s->on("/api/daylight", HTTP_POST, handleConfigPost);
         s->on("/api/daylight_update", HTTP_POST, handleUpdateResult, handleUpdateUpload);
+
+        // The page calls this before it uploads a firmware, here or to the stock
+        // /ota address: seconds=120 stops the LED stream for that long, seconds=0
+        // lets it through again.
+        s->on("/api/daylight_pause", HTTP_POST, [](AsyncWebServerRequest* request) {
+            String v;
+            double seconds = 0;
+            if (!paramText(request, "seconds", v) || !toNumber(v, seconds) || seconds < 0) {
+                AsyncWebServerResponse* rejected = request->beginResponse(400, "application/json", "{\"ok\":false}");
+                addCors(request, rejected);
+                request->send(rejected);
+                return;
+            }
+            pauseStream((uint32_t)seconds);
+            AsyncWebServerResponse* ok = request->beginResponse(200, "application/json", "{\"ok\":true}");
+            addCors(request, ok);
+            request->send(ok);
+        });
     }
 
     /**
@@ -762,6 +800,7 @@ namespace {
 
         server->on("/api/daylight", HTTP_OPTIONS, handlePreflight);
         server->on("/api/daylight_update", HTTP_OPTIONS, handlePreflight);
+        server->on("/api/daylight_pause", HTTP_OPTIONS, handlePreflight);
         server->on("/update", HTTP_OPTIONS, handlePreflight);
 
         server->onNotFound([](AsyncWebServerRequest* request) {
@@ -820,7 +859,7 @@ void Daylight::loop() {
 }
 
 bool Daylight::isStreamBlocked() {
-    return blocked;
+    return blocked || streamPaused();
 }
 
 void Daylight::drainUdp(WiFiUDP& udp) {
