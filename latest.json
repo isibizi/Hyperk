@@ -1,0 +1,61 @@
+{
+ "tag": "daylight-v19",
+ "files": [
+  {
+   "name": "OTA_Hyperk_0.0.6_esp32-DOMRAEM_WLE_ADM.bin",
+   "size": 1328864
+  },
+  {
+   "name": "OTA_Hyperk_0.0.6_esp32-GLEDOPTO_GL_C_615WL.bin",
+   "size": 1328864
+  },
+  {
+   "name": "OTA_Hyperk_0.0.6_esp32-GLEDOPTO_GL_C_616WL.bin",
+   "size": 1377200
+  },
+  {
+   "name": "OTA_Hyperk_0.0.6_esp32-IOTORERO_ETHERNET.bin",
+   "size": 1377200
+  },
+  {
+   "name": "OTA_Hyperk_0.0.6_esp32-eth01.bin",
+   "size": 1377216
+  },
+  {
+   "name": "OTA_Hyperk_0.0.6_esp32.bin",
+   "size": 1328832
+  },
+  {
+   "name": "OTA_Hyperk_0.0.6_esp32c3.bin",
+   "size": 1330160
+  },
+  {
+   "name": "OTA_Hyperk_0.0.6_esp32c5.bin",
+   "size": 1403888
+  },
+  {
+   "name": "OTA_Hyperk_0.0.6_esp32c6.bin",
+   "size": 1358384
+  },
+  {
+   "name": "OTA_Hyperk_0.0.6_esp32s2.bin",
+   "size": 1140032
+  },
+  {
+   "name": "OTA_Hyperk_0.0.6_esp32s3.bin",
+   "size": 1278192
+  },
+  {
+   "name": "OTA_Hyperk_0.0.6_esp8266.bin",
+   "size": 510192
+  },
+  {
+   "name": "OTA_Hyperk_0.0.6_pico.bin",
+   "size": 558780
+  },
+  {
+   "name": "OTA_Hyperk_0.0.6_pico2.bin",
+   "size": 553100
+  }
+ ]
+}
