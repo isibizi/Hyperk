@@ -118,19 +118,16 @@ jobs:
           eval "$CMD"
           ls -la release/
 
-      # Function addresses of the ESP8266 build. With them a crash address reported
-      # by a device can be traced to a function. Must never stop a release.
-      - name: List the symbols of the ESP8266 build
+      # Looks into the finished ESP8266 image: every function must start with code,
+      # and the hook into the web server must be there. daylight-v18 failed exactly
+      # here without any build error, see scripts/check_entry_points.py.
+      - name: Check the ESP8266 image
         if: contains(format(' {0} ', matrix.boards), ' esp8266 ')
         run: |
-          NM=$(ls ~/.platformio/packages/toolchain-xtensa*/bin/xtensa-lx106-elf-nm 2>/dev/null | head -n 1)
-          ELF=$(ls .pio/build/esp8266/*.elf 2>/dev/null | head -n 1)
-          if [ -n "$NM" ] && [ -n "$ELF" ]; then
-            "$NM" -n -C "$ELF" | grep -i ' [tw] ' > release/symbols_esp8266.txt || true
-            wc -l release/symbols_esp8266.txt || true
-          else
-            echo "no symbol list: nm=$NM elf=$ELF"
-          fi
+          NM=$(ls ~/.platformio/packages/toolchain-xtensa*/bin/xtensa-lx106-elf-nm | head -n 1)
+          ELF=$(ls .pio/build/esp8266/*.elf | head -n 1)
+          "$NM" -n -C "$ELF" | grep -i ' [tw] ' > release/symbols_esp8266.txt
+          python3 scripts/check_entry_points.py release/symbols_esp8266.txt release/OTA_Hyperk_*_esp8266.bin --require-hook
 
       - name: "Upload firmware - ${{ matrix.group }}"
         uses: actions/upload-artifact@v7

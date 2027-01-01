@@ -136,7 +136,7 @@ namespace {
     }
 
     AsyncWebServer* server = nullptr;       // own fallback server on port 8080
-    AsyncWebServer* mainServer = nullptr;   // the Hyperk server on port 80, see the hook below
+    AsyncWebServer* mainServer = nullptr;   // the Hyperk server on port 80, see hyperk_daylight_server_begin()
 
     // The menu entry on the stock pages is optional and guards itself, see startMenu().
     constexpr const char* TRIAL_FILE = "/daylight_trial";
@@ -723,8 +723,6 @@ namespace {
         if (ok) rebootRequested = true;   // actual reboot is scheduled from loop()
     }
 
-    extern "C" void __real__ZN14AsyncWebServer5beginEv(AsyncWebServer* self);
-
     void sendPage(AsyncWebServerRequest* request) {
         AsyncWebServerResponse* response = request->beginResponse(200, "text/html",
             (const uint8_t*)DAYLIGHT_HTML, sizeof(DAYLIGHT_HTML) - 1);
@@ -789,12 +787,6 @@ namespace {
      * untouched page, so the stock interface cannot be locked out.
      */
     void setupMainServer() {
-        // Build time check: this symbol exists only while the linker wrap from
-        // platformio.ini is in effect. Without it the hook below would be dead
-        // code and the build would still pass, so make the link fail instead.
-        void (*volatile hookIsLinked)(AsyncWebServer*) = &__real__ZN14AsyncWebServer5beginEv;
-        (void)hookIsLinked;
-
         if (mainServer == nullptr) {
             Log::SERIAL_LOG("Daylight: port 80 server not found, staying on port ", DAYLIGHT_PORT);
             return;
@@ -909,18 +901,14 @@ namespace {
     }
 }
 
-// Linker hook, see -Wl,--wrap in platformio.ini. The backend creates the port 80
-// server and offers no way to reach it, but it has to call AsyncWebServer::begin()
-// from the open web server library. That call lands here and hands over the
-// instance. begin() is a member function, "self" is its this pointer.
-extern "C" {
-    void __real__ZN14AsyncWebServer5beginEv(AsyncWebServer* self);
-
-    void __wrap__ZN14AsyncWebServer5beginEv(AsyncWebServer* self) {
-        if (self != server && mainServer == nullptr) {
-            mainServer = self;
-        }
-        __real__ZN14AsyncWebServer5beginEv(self);
+// Called by AsyncWebServer::begin() of every server, see
+// scripts/daylight_server_hook.py. The first one that is not our own is the
+// Hyperk server on port 80, which the closed backend starts before
+// Daylight::begin() runs.
+extern "C" void hyperk_daylight_server_begin(void* started) {
+    AsyncWebServer* self = static_cast<AsyncWebServer*>(started);
+    if (self != server && mainServer == nullptr) {
+        mainServer = self;
     }
 }
 
