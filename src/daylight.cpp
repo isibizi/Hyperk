@@ -48,10 +48,8 @@
 #include <ESPAsyncWebServer.h>
 #if defined(ARDUINO_ARCH_ESP8266)
     #include <Updater.h>
-    #include <user_interface.h>   // rst_info, REASON_*
 #else
     #include <Update.h>
-    #include <esp_system.h>       // esp_reset_reason
 #endif
 #include "sun_calc.h"
 #include "daylight_page.h"

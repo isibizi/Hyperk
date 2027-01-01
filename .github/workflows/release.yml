@@ -245,3 +245,8 @@ jobs:
           git add -A
           git commit -q -m "Firmware $TAG"
           git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$BRANCH"
+          # A device that runs a test build looks at the test branch. Give it the
+          # real release too, so it moves on by itself.
+          if [ "$BRANCH" = firmware ]; then
+            git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" firmware:firmware-test
+          fi
