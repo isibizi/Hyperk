@@ -27,7 +27,7 @@ It is a filter, not a light switch. The LEDs light up because HyperHDR sends a p
 
 Open **`http://hyperk.local/daylight.html`**, no port needed. The page uses the styling, the dark theme and the navigation bar of the main Hyperk interface and links to Home, Settings and Stats.
 
-The other direction is optional. The pages of the main interface are compiled into the closed part of the firmware and cannot be edited, so by default they do not link to the daylight page. The **Menu** card on the daylight page can add a Daylight entry to their menu: the firmware then hooks into the web server underneath them and inserts the entry while a page loads. This is experimental, because the hook depends on the inner workings of the closed part. It therefore guards itself: if the device crashes, or restarts within 30 seconds of starting with the entry switched on, the entry is switched off again and the page shows what the chip reported. The device then runs as it does without the entry. Independently of all this the daylight page is also served at `http://hyperk.local:8080/` as a fallback.
+The pages of the main interface are compiled into the closed part of the firmware and cannot be edited. The firmware therefore hooks into the web server underneath them and adds a **Daylight** entry to their menu while a page loads, so Home, Settings, Stats and Daylight link to each other. There is one interface on one address; earlier builds of this fork had a second one on port 8080, which is gone. Every stock page can still be opened untouched by adding `?raw=1` to its address.
 
 | Card | What you do there |
 | :--- | :--- |
@@ -35,7 +35,6 @@ The other direction is optional. The pages of the main interface are compiled in
 | Location | Search a place and pick it from the list, then save. The name comes from the search and cannot be edited, so it always matches the coordinates behind it. A preview shows the resulting sun times. |
 | Rules | Switch the whole feature on, pick when it counts as dark, and shift both edges by minutes. |
 | Time server | The NTP server the clock comes from. Only worth touching if your network blocks the public ones. |
-| Menu | Add Daylight to the menu of Home, Settings and Stats. Off by default, see above. |
 | Firmware update | Press Check to look for a newer release of this fork, then Install Update. The page picks the file built for your board by itself. A `.bin` file can also be uploaded by hand. The update on the stock Settings page installs the upstream firmware instead, which has no daylight control. |
 
 The place search runs in your browser against the free Open-Meteo geocoding service, so the device itself needs no internet access beyond NTP.
@@ -62,7 +61,7 @@ Each card saves on its own, so a change to the rules does not touch the location
 | `POST /api/daylight_pause` | `seconds=120` drops the LED stream for that long, at most 300, `seconds=0` lets it through again. The settings page calls it before an update. |
 | `POST /api/daylight_update` | Takes a firmware file as a normal file upload, in the form field `update`. |
 
-The API answers on port 8080, where it accepts only the device's own address as the origin. With the menu entry switched on it answers on port 80 as well.
+The API answers on port 80, the address of the interface itself.
 
 ### Installing it the first time
 
@@ -154,7 +153,6 @@ Includes support for multi-segment (board-dependent), power-relay control, and H
 | UDP DDP | 4048 | DDP listener |
 | UDP RealTime | 21324 | Real-time stream listener |
 | UDP Raw RGB | 5568 | Raw color stream listener |
-| Daylight API | 8080 | API of the daylight page, and the page itself as a fallback (this fork) |
   
 <small>LEDs turn off automatically 6.5s after stream loss.</small>
 

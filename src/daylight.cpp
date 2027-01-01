@@ -29,7 +29,7 @@
 #include "daylight.h"
 #include "main.h"
 
-// The feature needs the async web server (hook into port 80, fallback on port 8080) and the
+// The feature needs the async web server (the page is put on the Hyperk server on port 80) and the
 // configTime() NTP API which ESP8266 and ESP32 share. Other targets get inert stubs.
 #if defined(HYPERK_DAYLIGHT) && defined(USE_ASYNC_WEBSERWER) && (defined(ARDUINO_ARCH_ESP8266) || defined(ARDUINO_ARCH_ESP32))
     #define DAYLIGHT_ACTIVE 1
@@ -64,7 +64,6 @@
 #endif
 
 namespace {
-    constexpr uint16_t DAYLIGHT_PORT = 8080;
     constexpr const char* CONFIG_FILE = "/daylight.json";
     constexpr const char* CONFIG_TMP  = "/daylight.tmp";
     constexpr int64_t  MIN_VALID_TIME = 1700000000LL;   // 2023-11-14, anything below means "not synced yet"
@@ -80,7 +79,6 @@ namespace {
         int16_t riseOffsetMin = 0;
         int16_t setOffsetMin = 0;
         uint8_t overrideMode = OVERRIDE_AUTO;
-        bool    menu = false;              // add Daylight to the menu of the stock pages (hook into port 80)
         char    label[64] = "";
         char    ntp[48] = "pool.ntp.org";
     };
@@ -135,17 +133,7 @@ namespace {
         return length != 0 && (uint32_t)(millis() - pauseStartMs) < length;
     }
 
-    AsyncWebServer* server = nullptr;       // own fallback server on port 8080
     AsyncWebServer* mainServer = nullptr;   // the Hyperk server on port 80, see hyperk_daylight_server_begin()
-
-    // The menu entry on the stock pages is optional and guards itself, see startMenu().
-    constexpr const char* TRIAL_FILE = "/daylight_trial";
-    constexpr const char* CRASH_FILE = "/daylight_crash.txt";
-    constexpr uint32_t TRIAL_MS = 30000;
-    bool menuActive = false;
-    bool trialRunning = false;
-    uint32_t trialStart = 0;
-    char crashText[200] = "";   // why the menu entry was switched off, empty if it was not
 
     #if defined(ARDUINO_ARCH_ESP32)
         portMUX_TYPE cfgMux = portMUX_INITIALIZER_UNLOCKED;
@@ -192,7 +180,6 @@ namespace {
         DaylightConfig tmp = dst;
 
         if (!o["enabled"].isNull()) tmp.enabled = o["enabled"].as<bool>();
-        if (!o["menu"].isNull()) tmp.menu = o["menu"].as<bool>();
 
         if (!o["lat"].isNull()) {
             double v = o["lat"].as<double>();
@@ -258,7 +245,6 @@ namespace {
         o["setOffset"] = c.setOffsetMin;
         o["override"] = overrideName(c.overrideMode);
         o["ntp"] = c.ntp;
-        o["menu"] = c.menu;
     }
 
     bool loadConfig() {
@@ -457,12 +443,9 @@ namespace {
 
         n = strlen(body);
         snprintf(body + n, bodySize - n,
-            ",\"menu\":%s},\"menuActive\":%s,\"crash\":%s,\"timeSynced\":%s,\"now\":%lu,\"state\":\"%s\",\"blocked\":%s,\"reason\":\"%s\","
+            "},\"timeSynced\":%s,\"now\":%lu,\"state\":\"%s\",\"blocked\":%s,\"reason\":\"%s\","
             "\"sunrise\":%lu,\"sunset\":%lu,\"nextChange\":%lu,\"sim\":%s,"
             "\"fw\":\"%s\",\"build\":\"%s\",\"uptime\":%lu,\"freeHeap\":%lu}",
-            c.menu ? "true" : "false",
-            menuActive ? "true" : "false",
-            crashText[0] ? "true" : "false",
             st.timeSynced ? "true" : "false",
             (unsigned long)(st.now > 0 ? st.now : 0),
             stateName(st),
@@ -478,35 +461,18 @@ namespace {
     }
 
     /**
-     * @brief Allow the page to be served by the Hyperk web server on port 80 while
-     * the API stays here. Only the device's own origin is accepted.
+     * @brief Answer a request from another origin only if it is the device's own
+     * address. Pages of other sites get no access to the API.
      */
     void addCors(AsyncWebServerRequest* request, AsyncWebServerResponse* response) {
         if (!request->hasHeader("Origin")) return;
 
         String origin = request->header("Origin");
-        String host = request->host();
-        const int colon = host.indexOf(':');
-        if (colon >= 0) host = host.substring(0, colon);
-
         String own = "http://";
-        own += host;
-        if (origin == own || origin == own + ":8080") {
+        own += request->host();
+        if (origin == own) {
             response->addHeader("Access-Control-Allow-Origin", origin);
         }
-    }
-
-    /**
-     * @brief Answer the preflight a cross origin upload triggers. The page served
-     * from port 80 cannot reach this server without it.
-     */
-    void handlePreflight(AsyncWebServerRequest* request) {
-        AsyncWebServerResponse* response = request->beginResponse(204, "text/plain", "");
-        addCors(request, response);
-        response->addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-        response->addHeader("Access-Control-Allow-Headers", "Content-Type");
-        response->addHeader("Access-Control-Max-Age", "600");
-        request->send(response);
     }
 
     void handleStatus(AsyncWebServerRequest* request) {
@@ -585,7 +551,6 @@ namespace {
         String v;
 
         if (paramText(request, "enabled", v)) dst.enabled = (v == "1" || v == "true");
-        if (paramText(request, "menu", v)) dst.menu = (v == "1" || v == "true");
         if (paramText(request, "clearLocation", v) && (v == "1" || v == "true")) {
             dst.lat = NAN;
             dst.lon = NAN;
@@ -738,7 +703,7 @@ namespace {
     }
 
     /**
-     * @brief The JSON API and the firmware upload, the same on both servers.
+     * @brief The JSON API and the firmware upload, all on the Hyperk server.
      */
     void addApi(AsyncWebServer* s) {
         s->on("/api/ping", HTTP_GET, [](AsyncWebServerRequest* request) {
@@ -749,16 +714,6 @@ namespace {
         s->on("/api/daylight", HTTP_POST, handleConfigPost);
         s->on("/api/daylight_update", HTTP_POST, handleUpdateResult, handleUpdateUpload);
 
-        s->on("/api/daylight_crash", HTTP_GET, [](AsyncWebServerRequest* request) {
-            AsyncWebServerResponse* response = request->beginResponse(200, "text/plain", crashText);
-            response->addHeader("Cache-Control", "no-store");
-            addCors(request, response);
-            request->send(response);
-        });
-
-        // The page calls this before it uploads a firmware, here or to the stock
-        // /ota address: seconds=120 stops the LED stream for that long, seconds=0
-        // lets it through again.
         s->on("/api/daylight_pause", HTTP_POST, [](AsyncWebServerRequest* request) {
             String v;
             double seconds = 0;
@@ -788,7 +743,7 @@ namespace {
      */
     void setupMainServer() {
         if (mainServer == nullptr) {
-            Log::SERIAL_LOG("Daylight: port 80 server not found, staying on port ", DAYLIGHT_PORT);
+            Log::SERIAL_LOG("Daylight: port 80 server not found, settings page not available");
             return;
         }
 
@@ -805,135 +760,28 @@ namespace {
 
         Log::SERIAL_LOG("Daylight: menu entry and API added to the port 80 server");
     }
-
-    void setupWebServer() {
-        server = new AsyncWebServer(DAYLIGHT_PORT);
-
-        server->on("/", HTTP_GET, sendPage);
-        addApi(server);
-
-        // address used by the page of earlier builds, which a browser may still have cached
-        server->on("/update", HTTP_POST, handleUpdateResult, handleUpdateUpload);
-
-        server->on("/api/daylight", HTTP_OPTIONS, handlePreflight);
-        server->on("/api/daylight_update", HTTP_OPTIONS, handlePreflight);
-        server->on("/api/daylight_pause", HTTP_OPTIONS, handlePreflight);
-        server->on("/update", HTTP_OPTIONS, handlePreflight);
-
-        server->onNotFound([](AsyncWebServerRequest* request) {
-            request->send(404, "text/plain", "Not found");
-        });
-
-        server->begin();
-        Log::SERIAL_LOG("Daylight UI started on port ", DAYLIGHT_PORT);
-    }
 }
 
-namespace {
-    /**
-     * @brief True if the chip says the last restart was a crash. "why" gets what
-     * the chip knows about it, on the ESP8266 the exception cause and address.
-     */
-    bool crashedLastTime(String& why) {
-        #if defined(ARDUINO_ARCH_ESP8266)
-            const rst_info* info = ESP.getResetInfoPtr();
-            why = ESP.getResetInfo();
-            return info != nullptr && (info->reason == REASON_WDT_RST || info->reason == REASON_EXCEPTION_RST || info->reason == REASON_SOFT_WDT_RST);
-        #else
-            const esp_reset_reason_t r = esp_reset_reason();
-            why = "reset reason ";
-            why += (int)r;
-            return r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT;
-        #endif
-    }
-
-    /**
-     * @brief Switch the menu entry on, if it is configured and did not fail before.
-     *
-     * The entry needs the hook into the closed port 80 server, which cannot be
-     * tested without the device at hand. So the hook is on trial every time: a
-     * marker file is written before it is set up and removed after 30 seconds of
-     * running. If the marker is still there at the next start, or the chip
-     * reports a crash, the entry is switched off for good and the reason kept for
-     * the settings page. The device then runs as it does without the entry.
-     */
-    void startMenu() {
-        if (File f = LittleFS.open(CRASH_FILE, "r")) {
-            const size_t n = f.readBytes(crashText, sizeof(crashText) - 1);
-            crashText[n] = '\0';
-            f.close();
-        }
-
-        const bool unfinished = LittleFS.exists(TRIAL_FILE);
-        if (!cfg.menu) {
-            if (unfinished) LittleFS.remove(TRIAL_FILE);
-            return;
-        }
-
-        String why;
-        const bool crashed = crashedLastTime(why);
-        if (crashed || unfinished) {
-            String text = crashed ? "crash: " : "restart within 30 s: ";
-            text += why;
-            text += " | " APP_VERSION " " HYPERK_DAYLIGHT_BUILD;
-            strlcpy(crashText, text.c_str(), sizeof(crashText));
-            if (File f = LittleFS.open(CRASH_FILE, "w")) {
-                f.print(crashText);
-                f.close();
-            }
-            LittleFS.remove(TRIAL_FILE);
-            cfg.menu = false;
-            saveConfig(cfg);
-            return;
-        }
-
-        if (File f = LittleFS.open(TRIAL_FILE, "w")) {
-            f.print('1');
-            f.close();
-        } else {
-            return;   // without the marker there is no safety net, so no hook either
-        }
-        trialRunning = true;
-        trialStart = millis();
-
-        setupMainServer();
-        menuActive = (mainServer != nullptr);
-    }
-}
-
-// Called by AsyncWebServer::begin() of every server, see
-// scripts/daylight_server_hook.py. The first one that is not our own is the
-// Hyperk server on port 80, which the closed backend starts before
-// Daylight::begin() runs.
+// Called by AsyncWebServer::begin(), see scripts/daylight_server_hook.py. The
+// closed backend starts the Hyperk server on port 80 before Daylight::begin()
+// runs, and it is the only web server of the firmware.
 extern "C" void hyperk_daylight_server_begin(void* started) {
-    AsyncWebServer* self = static_cast<AsyncWebServer*>(started);
-    if (self != server && mainServer == nullptr) {
-        mainServer = self;
+    if (mainServer == nullptr) {
+        mainServer = static_cast<AsyncWebServer*>(started);
     }
 }
 
 void Daylight::begin() {
     loadConfig();
     startNtp(cfg.ntp);
-    setupWebServer();
-    startMenu();
+    setupMainServer();
     refresh(true);
 }
 
 void Daylight::loop() {
     if (rebootRequested) {
         rebootRequested = false;
-        if (trialRunning) {
-            // a restart after a firmware upload is not a failed trial
-            trialRunning = false;
-            LittleFS.remove(TRIAL_FILE);
-        }
         Manager::scheduleReboot(1500);
-    }
-
-    if (trialRunning && (uint32_t)(millis() - trialStart) > TRIAL_MS) {
-        trialRunning = false;
-        LittleFS.remove(TRIAL_FILE);
     }
 
     if (hasPending) {
@@ -941,20 +789,10 @@ void Daylight::loop() {
         DaylightConfig c = pendingCfg;
         hasPending = false;
         const bool ntpChanged = strcmp(c.ntp, cfg.ntp) != 0;
-        const bool menuChanged = c.menu != cfg.menu;
         cfg = c;
         unlockCfg();
 
         saveConfig(c);
-        if (menuChanged) {
-            // The hook is set up at start only. A deliberate change is a fresh start
-            // for the trial: no marker, and an earlier failure is forgotten.
-            trialRunning = false;
-            LittleFS.remove(TRIAL_FILE);
-            LittleFS.remove(CRASH_FILE);
-            crashText[0] = '\0';
-            Manager::scheduleReboot(1500);
-        }
         // cfg has static storage: lwIP keeps the pointer we hand to configTime()
         if (ntpChanged) startNtp(cfg.ntp);
         loggedNoTime = false;

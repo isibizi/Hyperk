@@ -1,7 +1,7 @@
 // File: include/daylight_page.h
 //
 // Configuration page for the daylight gate. Served by the Hyperk web server on
-// port 80 as /daylight.html and, as a fallback, on port 8080.
+// port 80 as /daylight.html.
 // Uses the same Pico CSS stylesheet as the main Hyperk GUI (loaded from port 80),
 // so the page looks like part of the regular interface.
 //
@@ -29,7 +29,7 @@ static const char DAYLIGHT_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
 (function(){
   var l=document.createElement('link');
   l.rel='stylesheet';
-  l.href=(location.port==='8080'?location.protocol+'//'+location.hostname:'')+'/css/hyperk.css';
+  l.href='/css/hyperk.css';
   l.onload=function(){
     var icon=getComputedStyle(document.documentElement).getPropertyValue('--app-icon').match(/data:[^")]+/);
     if(icon) document.getElementById('app-favicon').href=icon[0];
@@ -65,9 +65,9 @@ main.container{max-width:48rem}
     </li>
   </ul>
   <ul>
-    <li><a id="navHome" href="/">Home</a></li>
-    <li><a id="navSettings" href="/">Settings</a></li>
-    <li><a id="navStats" href="/">Stats</a></li>
+    <li><a href="/index.html?m=1">Home</a></li>
+    <li><a href="/settings.html?m=1">Settings</a></li>
+    <li><a href="/stats.html?m=1">Stats</a></li>
     <li><a href="#" aria-current="page">Daylight</a></li>
   </ul>
 </nav>
@@ -148,17 +148,6 @@ main.container{max-width:48rem}
 </article>
 
 <article>
-  <header><strong>Menu</strong></header>
-  <label><input id="menu" type="checkbox" role="switch"> Show Daylight in the menu of Home, Settings and Stats (experimental)</label>
-  <p class="muted"><small>The device restarts when you change this. If a page still shows the old menu afterwards, reload it once. Should it not run properly with the menu entry, it switches the entry off again by itself within one or two restarts.</small></p>
-  <p id="menuCrash" hidden><small><strong>The menu entry was switched off automatically</strong> because the device did not run properly with it. Please pass this line on: <code id="menuCrashText"></code></small></p>
-  <footer>
-    <button type="button" id="menuBtn" class="secondary" onclick="saveMenu()">Save</button>
-    <small id="menuMsg" class="muted"></small>
-  </footer>
-</article>
-
-<article>
   <header><strong>Firmware update</strong></header>
   <div id="otaBox" hidden>
     <dl class="kv">
@@ -184,37 +173,19 @@ main.container{max-width:48rem}
 <script>
 var $=function(id){return document.getElementById(id);};
 
-// Normally everything is on port 80: this page, its API and the stock pages.
-// Port 8080 is the fallback. The page can be opened there directly, and if the
-// API does not answer on port 80 the page switches over to 8080 by itself.
-var ON_FALLBACK=(location.port==='8080');
-var FALLBACK=location.protocol+'//'+location.hostname+':8080';
+// Everything is on port 80: this page, its API and the stock pages.
 var API='';
 var cfg=null;
-// the stock pages are on the same address, except when this page was opened on the fallback port
-var mainGui=ON_FALLBACK?(location.protocol+'//'+location.hostname+'/'):'/';
-// The stock pages tell the browser to keep them for a year. With the menu entry
-// on, the same page must come with the extra entry, so it gets an address of its
-// own ("m") that the browser has never stored without it.
-function setNav(menuOn){
-  var q=menuOn?'?m=1':'';
-  $('navHome').href=mainGui+'index.html'+q;
-  $('navSettings').href=mainGui+'settings.html'+q;
-  $('navStats').href=mainGui+'stats.html'+q;
-}
-setNav(false);
+// The stock pages tell the browser to keep them for a year, and it then shows
+// them without asking the device. The menu links therefore use an address of
+// their own ("m"), which the browser has never stored without the Daylight entry.
 
-// After the entry was switched on or off, the browser may still hold the pages
-// the other way round, and it would show them without asking the device. Fetch
-// the usual addresses once more so the stored copies match what the device
-// serves now. Done once per change, remembered in this browser.
+// A browser that knew the device before this firmware still holds the stock
+// pages without the entry. Fetch the usual addresses once more, so the stored
+// copies get it. Done once, remembered in this browser.
 function syncStockPages(s){
-  if(ON_FALLBACK||API) return;
-  var now=s.menuActive?'on':'off', key='hyperkDaylightMenu', before=null;
-  try{ before=localStorage.getItem(key); }catch(e){ return; }
-  if(before===now) return;
-  try{ localStorage.setItem(key,now); }catch(e){}
-  if(before===null&&now==='off') return;
+  var key='hyperkDaylightMenu';
+  try{ if(localStorage.getItem(key)==='on') return; localStorage.setItem(key,'on'); }catch(e){ return; }
   var list=['/'];
   ['index','settings','stats'].forEach(function(p){
     ['','?v='+encodeURIComponent(s.fw||''),'?m=1','?d=1'].forEach(function(q){ list.push('/'+p+'.html'+q); });
@@ -226,22 +197,13 @@ function syncStockPages(s){
 }
 var navSet=false;
 
-function findApi(){
-  if(ON_FALLBACK) return Promise.resolve();
-  return fetch('/api/ping',{cache:'no-store'})
-    .then(function(r){ return r.ok?r.text():''; })
-    .then(function(t){ if(t!=='ok') API=FALLBACK; })
-    .catch(function(){ API=FALLBACK; });
-}
-
 function fmt(epoch){ if(!epoch) return '-'; return new Date(epoch*1000).toLocaleString('en-GB',{weekday:'short',hour:'2-digit',minute:'2-digit',hour12:false}); }
 
 var lastStatus=null;
 
 function render(s){
   lastStatus=s; if(window.showRunning) showRunning();
-  showCrash(s);
-  if(!navSet){ navSet=true; setNav(!!s.menuActive&&!ON_FALLBACK); syncStockPages(s); }
+  if(!navSet){ navSet=true; syncStockPages(s); }
   var st=$('stState'); st.className='badge';
   if(s.state==='day'||s.state==='polarDay'){st.classList.add('b-day');st.textContent=(s.state==='polarDay'?'polar day':'daylight');}
   else if(s.state==='night'||s.state==='polarNight'){st.classList.add('b-night');st.textContent=(s.state==='polarNight'?'polar night':'dark');}
@@ -266,7 +228,6 @@ function fillForm(c){
   for(var i=0;i<sel.options.length;i++){ if(Math.abs(parseFloat(sel.options[i].value)-c.altitude)<0.01){sel.selectedIndex=i;found=true;break;} }
   if(!found){ var o=document.createElement('option'); o.value=alt; o.textContent=alt+'° (custom)'; sel.appendChild(o); sel.value=alt; }
   $('setOffset').value=c.setOffset; $('riseOffset').value=c.riseOffset; $('ntp').value=c.ntp||'';
-  $('menu').checked=!!c.menu;
 }
 
 function fetchStatus(q){
@@ -326,22 +287,6 @@ function saveLocation(){
 function saveTimeServer(){
   $('ntpMsg').textContent='Saving...';
   post({ntp:$('ntp').value||'pool.ntp.org'}, $('ntpMsg'),'Saved.');
-}
-
-function saveMenu(){
-  $('menuMsg').textContent='Saving...';
-  post({menu:$('menu').checked}, $('menuMsg'),'Saved. The device restarts, this page reloads in 20 seconds.')
-    .then(function(){ if(/^Saved/.test($('menuMsg').textContent)) setTimeout(function(){ location.reload(); },20000); });
-}
-
-var crashShown=false;
-function showCrash(s){
-  if(!s.crash){ $('menuCrash').hidden=true; crashShown=false; return; }
-  if(crashShown) return;
-  crashShown=true;
-  fetch(API+'/api/daylight_crash',{cache:'no-store'}).then(function(r){ return r.text(); })
-    .then(function(t){ $('menuCrashText').textContent=t; $('menuCrash').hidden=false; })
-    .catch(function(){ crashShown=false; });
 }
 
 function setOverride(mode){ post({override:mode},$('stReason'),'Override set.'); }
@@ -441,8 +386,7 @@ function tagNumber(t){ var m=/(\d+)\s*$/.exec(t||''); return m?parseInt(m[1],10)
 
 function setupOta(){
   // The board name and the upload address belong to the stock interface, which
-  // only answers on port 80. That works whether or not the menu entry is on.
-  if(ON_FALLBACK) return;
+  // answers on the same address.
   fetch('/api/get_current_config',{cache:'no-store'})
     .then(function(r){ if(!r.ok) throw new Error(); return r.json(); })
     .then(function(j){
@@ -517,11 +461,9 @@ function installUpdate(){
     .catch(function(e){ fail('Download failed ('+e.message+').'); });
 }
 
-findApi().then(function(){
-  refresh(true);
-  setupOta();
-  setInterval(function(){refresh(false);},10000);
-});
+refresh(true);
+setupOta();
+setInterval(function(){refresh(false);},10000);
 </script>
 </body>
 </html>

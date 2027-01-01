@@ -188,7 +188,8 @@ jobs:
           Already running a build from this fork? Open the **Daylight** page, and in the
           **Firmware update** card press Check and then Install Update. Builds up to
           daylight-v17 have no such button: there, upload `OTA_Hyperk_<version>_<board>.bin`
-          by hand on `http://hyperk.local:8080/`.
+          by hand on `http://hyperk.local:8080/`, with the TV off. From this build on
+          there is one interface only, on `http://hyperk.local/`; port 8080 is gone.
 
           Coming from the stock firmware? Its interface has no file picker, so use one
           of these instead. Over the network, with the board name and the real byte

@@ -3,8 +3,7 @@
 // Daylight gate: decides from the configured location and the current UTC time
 // whether it is light outside. While it is light, the HyperHDR UDP stream is
 // discarded so the backend sees "stream lost" and switches the LEDs off.
-// Configuration UI + JSON API are added to the Hyperk web server on port 80 and
-// are also served by a small web server of their own on port 8080 as a fallback.
+// Configuration UI + JSON API are added to the Hyperk web server on port 80.
 
 #pragma once
 

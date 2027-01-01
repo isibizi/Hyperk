@@ -27,8 +27,7 @@ if (!stockDir || !fs.existsSync(path.join(stockDir, 'index.html'))) {
 
 const RUNNING_BUILD = 'daylight-v17';
 const MAIN = 8931;        // plays port 80 with the hook in place
-const MAIN_PLAIN = 8932;  // plays port 80 of a device where the hook did not take
-const FALLBACK = 8080;    // the page insists on this number
+const FALLBACK = 8080;    // gone from the firmware; listens here only to prove that the page never asks it
 
 // ---- the pages, assembled the way the compiler glues the string literals ----
 function fromHeader(delimiter) {
@@ -73,7 +72,7 @@ function device({ hooked, fallback }) {
     const send = (code, type, data, extra) => { res.writeHead(code, Object.assign({ 'Content-Type': type }, extra || {})); res.end(data); };
     const cors = () => {
       const origin = req.headers.origin;
-      return origin === 'http://localhost:' + MAIN_PLAIN ? { 'Access-Control-Allow-Origin': origin } : {};
+      return origin === 'http://localhost:' + MAIN ? { 'Access-Control-Allow-Origin': origin } : {};
     };
     let p = url.pathname;
     if (req.method === 'GET' && hooked) state.gets.push(url.pathname + url.search);
@@ -163,7 +162,7 @@ async function shot(page, name) {
 }
 
 (async () => {
-  const servers = [device({ hooked: true }).listen(MAIN), device({ hooked: false }).listen(MAIN_PLAIN), device({ fallback: true }).listen(FALLBACK)];
+  const servers = [device({ hooked: true }).listen(MAIN), device({ fallback: true }).listen(FALLBACK)];
   const browser = await chromium.launch();
   const context = await browser.newContext({ viewport: { width: 430, height: 900 }, deviceScaleFactor: shotDir ? 2 : 1 });
   const page = await context.newPage();
@@ -222,7 +221,6 @@ async function shot(page, name) {
   check('and not on every visit', !state.gets.includes('/stats.html?v=0.0.6'), state.gets);
 
   console.log('Saving on the daylight page');
-  state.fallbackHits = 0;
   await page.selectOption('#altitude', '-12');
   await page.click('#rulesBtn');
   await page.waitForFunction(() => document.getElementById('rulesMsg').textContent === 'Saved.');
@@ -284,42 +282,11 @@ async function shot(page, name) {
   await page.unroute('**/*raw=1');
   problems.length = 0;   // the aborted request is reported as an error, which is the point
 
-  console.log('If the hook into port 80 did not take');
-  const plain = 'http://localhost:' + MAIN_PLAIN;
-  await page.goto(plain + '/', { waitUntil: 'networkidle' });
-  check('the stock interface is unchanged', same(await menu(page), ['Home', 'Settings', 'Stats']), await menu(page));
-  await page.goto(plain + '/daylight.html', { waitUntil: 'networkidle' });
-  await page.waitForFunction(() => document.getElementById('stState').textContent === 'dark', null, { timeout: 5000 }).catch(() => {});
-  check('the daylight page falls back to the API on port 8080', (await page.textContent('#stState')) === 'dark', await page.textContent('#stState'));
-  check('the menu switch is off and no failure is reported', !(await page.isChecked('#menu')) && !(await page.isVisible('#menuCrash')));
-  await page.waitForSelector('#otaBox', { state: 'visible', timeout: 5000 }).catch(() => {});
-  check('the update button is offered all the same', (await page.isVisible('#otaBox')) && (await page.textContent('#otaBoard')) === 'ESP8266 (esp8266)');
-  manifest = { tag: 'daylight-v18', files };
-  state.events.length = 0; state.ota.length = 0;
-  await page.click('#otaCheckBtn');
-  await page.waitForSelector('#otaInstallBtn', { state: 'visible' });
-  await page.click('#otaInstallBtn');
-  await page.waitForFunction(() => /successful|failed|lost/i.test(document.getElementById('otaMsg').textContent));
-  check('and installs with the LED stream paused', same(state.events, ['pause 240', 'ota while paused']) && state.ota.length === 1 && /Update successful/.test(await page.textContent('#otaMsg')), [state.events, await page.textContent('#otaMsg')]);
-
-  console.log('Menu switch');
-  await page.check('#menu');
-  await page.click('#menuBtn');
-  await page.waitForFunction(() => /^Saved|^Error/.test(document.getElementById('menuMsg').textContent));
-  const menuPost = state.posts[state.posts.length - 1];
-  check('switching it on is sent to the device', menuPost && menuPost.form.menu === 'true' && /restarts/.test(await page.textContent('#menuMsg')), menuPost);
-  config.menu = false;   // the device took it back after a crash
-  state.crash = 'crash: Fatal exception:28 flag:2 (EXCEPTION) epc1:0x40201234 | 0.0.6 daylight-v20';
-  await page.goto(plain + '/daylight.html', { waitUntil: 'networkidle' });
-  await page.waitForSelector('#menuCrash', { state: 'visible', timeout: 5000 }).catch(() => {});
-  check('a failed trial is shown with its reason', (await page.isVisible('#menuCrash')) && (await page.textContent('#menuCrashText')) === state.crash && !(await page.isChecked('#menu')), await page.textContent('#menuCrashText'));
-  state.crash = '';
-  await page.goto('http://localhost:' + FALLBACK + '/', { waitUntil: 'networkidle' });
-  await page.waitForFunction(() => document.getElementById('stState').textContent === 'dark', null, { timeout: 5000 }).catch(() => {});
-  check('the page on port 8080 itself works', (await page.textContent('#stState')) === 'dark' && same(await menu(page), FULL_MENU));
-  // The missing ping is how the page notices. The page on 8080 takes its stylesheet
-  // from port 80 of the device, where nothing listens on this machine.
-  problems.splice(0, problems.length, ...problems.filter((p) => !/api\/ping|404|ERR_CONNECTION_REFUSED/.test(p)));
+  console.log('One interface only');
+  await page.goto(base + '/daylight.html', { waitUntil: 'networkidle' });
+  await page.waitForFunction(() => document.getElementById('stState').textContent === 'dark');
+  check('the daylight page has no menu switch', (await page.$('#menu')) === null && !/Menu<\/strong>/.test(await page.content()));
+  check('nothing was asked of port 8080 in the whole run', state.fallbackHits === 0, state.fallbackHits);
   check('no script errors', problems.length === 0, problems);
 
   await browser.close();
