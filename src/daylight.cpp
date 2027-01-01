@@ -685,6 +685,8 @@ namespace {
         if (ok) rebootRequested = true;   // actual reboot is scheduled from loop()
     }
 
+    extern "C" void __real__ZN14AsyncWebServer5beginEv(AsyncWebServer* self);
+
     void sendPage(AsyncWebServerRequest* request) {
         AsyncWebServerResponse* response = request->beginResponse(200, "text/html",
             (const uint8_t*)DAYLIGHT_HTML, sizeof(DAYLIGHT_HTML) - 1);
@@ -724,6 +726,12 @@ namespace {
      * untouched page, so the stock interface cannot be locked out.
      */
     void setupMainServer() {
+        // Build time check: this symbol exists only while the linker wrap from
+        // platformio.ini is in effect. Without it the hook below would be dead
+        // code and the build would still pass, so make the link fail instead.
+        void (*volatile hookIsLinked)(AsyncWebServer*) = &__real__ZN14AsyncWebServer5beginEv;
+        (void)hookIsLinked;
+
         if (mainServer == nullptr) {
             Log::SERIAL_LOG("Daylight: port 80 server not found, staying on port ", DAYLIGHT_PORT);
             return;
