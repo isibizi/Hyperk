@@ -241,6 +241,7 @@ function fetchStatus(q){
 }
 
 function refresh(initial,attempt){
+  if(updating) return;
   attempt=attempt||1;
   fetchStatus().then(function(s){
     try { render(s); } catch(e){ $('stReason').textContent='display error: '+e.message; }
@@ -341,10 +342,28 @@ $('search').addEventListener('keydown',function(e){ if(e.key==='Enter'){ e.preve
 
 // A device that is busy showing the TV picture cannot take a firmware upload as
 // well. Ask it to drop the LED stream first and give it a moment to settle.
-function pauseStream(seconds){
+// The firmware switches the LEDs off 6.5 seconds after the picture stream stops.
+// An upload must not start before that: with only a short wait the switching
+// off fell into the middle of the flashing, and the device restarted without
+// the new firmware. So wait until the LEDs are off for sure.
+var LED_WAIT_MS=(typeof window.HYPERK_LED_WAIT_MS==='number')?window.HYPERK_LED_WAIT_MS:10000;
+// No status requests while a firmware is written, the device needs the quiet.
+var updating=false;
+
+function pauseStream(seconds,msg){
+  var wait=seconds?LED_WAIT_MS:0;
   return fetch(API+'/api/daylight_pause',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'seconds='+seconds})
     .catch(function(){})
-    .then(function(){ return new Promise(function(done){ setTimeout(done,seconds?2500:0); }); });
+    .then(function(){ return new Promise(function(done){
+      if(!wait){ done(); return; }
+      var end=Date.now()+wait;
+      (function tick(){
+        var left=end-Date.now();
+        if(left<=0){ done(); return; }
+        if(msg) msg.textContent='Waiting for the LEDs to switch off... '+Math.ceil(left/1000);
+        setTimeout(tick,Math.min(left,250));
+      })();
+    }); });
 }
 
 function uploadFirmware(){
@@ -352,9 +371,9 @@ function uploadFirmware(){
   if(!f){ $('fwMsg').textContent='Please choose a .bin file first.'; return; }
   if(!/\.bin$/i.test(f.name)){ $('fwMsg').textContent='This is not a .bin firmware file.'; return; }
   var bar=$('fwProgress'); bar.style.display='block'; bar.value=0;
-  $('fwBtn').disabled=true;
+  $('fwBtn').disabled=true; updating=true;
   $('fwMsg').textContent='Pausing the LEDs for the update...';
-  pauseStream(240).then(function(){
+  pauseStream(240,$('fwMsg')).then(function(){
     $('fwMsg').textContent='Uploading '+f.name+' ('+Math.round(f.size/1024)+' kB). Do not switch off the device.';
     var fd=new FormData(); fd.append('update',f,f.name);
     var x=new XMLHttpRequest();
@@ -363,9 +382,9 @@ function uploadFirmware(){
     x.onload=function(){
       $('fwBtn').disabled=false;
       if(x.status===200){ $('fwMsg').textContent='Done. The device is rebooting, reload this page in about 30 seconds.'; }
-      else { pauseStream(0); bar.style.display='none'; $('fwMsg').textContent='Failed: '+(x.responseText||x.status)+'. The device keeps its current firmware.'; }
+      else { updating=false; pauseStream(0); bar.style.display='none'; $('fwMsg').textContent='Failed: '+(x.responseText||x.status)+'. The device keeps its current firmware.'; }
     };
-    x.onerror=function(){ pauseStream(0); $('fwBtn').disabled=false; bar.style.display='none'; $('fwMsg').textContent='Connection lost during upload. The device keeps its current firmware.'; };
+    x.onerror=function(){ updating=false; pauseStream(0); $('fwBtn').disabled=false; bar.style.display='none'; $('fwMsg').textContent='Connection lost during upload. The device keeps its current firmware.'; };
     x.send(fd);
   });
 }
@@ -417,8 +436,9 @@ function checkUpdate(){
       var f=(m.files||[]).filter(function(x){ return x.name.indexOf('OTA_')===0 && x.name.toLowerCase().slice(-suffix.length)===suffix; })[0];
       if(!f){ msg.textContent='Release '+m.tag+' has no firmware for this board ('+suffix.slice(1)+').'; return; }
       var mine=tagNumber(lastStatus&&lastStatus.build), theirs=tagNumber(m.tag);
-      if(mine!==null&&theirs!==null&&mine===theirs){ msg.textContent='Up to date ('+m.tag+').'; return; }
       otaFile=f; otaTag=m.tag;
+      // the same release can be installed once more, as a repair
+      if(mine!==null&&theirs!==null&&mine===theirs){ msg.textContent='Up to date ('+m.tag+').'; btn.textContent='Install again'; btn.style.display=''; return; }
       var older=(mine!==null&&theirs!==null&&theirs<mine);
       msg.textContent=older?('Available: '+m.tag+'. Warning: this is older than the running version.'):('New update available: '+m.tag);
       btn.textContent=older?'Downgrade Firmware':'Install Update';
@@ -431,15 +451,15 @@ function installUpdate(){
   if(!otaFile) return;
   if(!confirm('Install '+otaTag+' ('+otaFile.name+') on this device?')) return;
   var msg=$('otaMsg'), bar=$('otaProgress'), f=otaFile;
-  function fail(text){ pauseStream(0); bar.style.display='none'; $('otaCheckBtn').disabled=false; $('otaInstallBtn').style.display=''; msg.textContent=text+' The device keeps its current firmware.'; }
-  $('otaCheckBtn').disabled=true; $('otaInstallBtn').style.display='none';
+  function fail(text){ updating=false; pauseStream(0); bar.style.display='none'; $('otaCheckBtn').disabled=false; $('otaInstallBtn').style.display=''; msg.textContent=text+' The device keeps its current firmware.'; }
+  $('otaCheckBtn').disabled=true; $('otaInstallBtn').style.display='none'; updating=true;
   msg.textContent='Downloading '+f.name+'...';
   fetch(fwBase()+encodeURIComponent(f.name)+'?t='+Date.now(),{cache:'no-store'})
     .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.blob(); })
     .then(function(blob){
       if(f.size&&blob.size!==f.size) throw new Error('size mismatch, got '+blob.size+' of '+f.size+' bytes');
       msg.textContent='Pausing the LEDs for the update...';
-      return pauseStream(240).then(function(){ return blob; });
+      return pauseStream(240,msg).then(function(){ return blob; });
     })
     .then(function(blob){
       bar.style.display='block'; bar.value=0;

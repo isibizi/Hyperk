@@ -1,4 +1,5 @@
-daylight-v18
+daylight-v19-test1
 # First line = release tag. Change it (e.g. daylight-v19) and push to build and publish a new release.
 # Test build of a single board first: use a name like daylight-v19-test1 and add a line "only: esp8266".
 # It becomes a pre-release, and the update button of regular devices does not see it.
+only: esp8266

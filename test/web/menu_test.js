@@ -85,7 +85,7 @@ function device({ hooked, fallback }) {
 
     if (hooked || fallback) {
       if (p === '/api/ping') return send(200, 'text/plain', 'ok', cors());
-      if (p === '/api/daylight' && req.method === 'GET') return send(200, 'application/json', status(hooked), cors());
+      if (p === '/api/daylight' && req.method === 'GET') { (state.statusAt = state.statusAt || []).push(Date.now()); return send(200, 'application/json', status(hooked), cors()); }
       if (p === '/api/daylight' && req.method === 'POST') {
         const form = new URLSearchParams((await body(req)).toString());
         state.posts.push({ port: req.socket.localPort, form: Object.fromEntries(form) });
@@ -95,7 +95,7 @@ function device({ hooked, fallback }) {
       if (p === '/api/daylight_crash') return send(200, 'text/plain', hooked ? '' : state.crash, cors());
       if (p === '/api/daylight_pause' && req.method === 'POST') {
         state.paused = Number(new URLSearchParams((await body(req)).toString()).get('seconds'));
-        state.events.push('pause ' + state.paused);
+        state.events.push('pause ' + state.paused); if (state.paused) state.pausedAt = Date.now();
         return send(200, 'application/json', '{"ok":true}', cors());
       }
       if (p === '/api/daylight_update' && req.method === 'POST') {
@@ -119,7 +119,7 @@ function device({ hooked, fallback }) {
     if (p === '/api/stats') return send(200, 'application/json', JSON.stringify(stats));
     if (p === '/ota' && req.method === 'POST') {
       const data = await body(req);
-      state.events.push('ota while ' + (state.paused ? 'paused' : 'streaming'));
+      state.events.push('ota while ' + (state.paused ? 'paused' : 'streaming')); state.otaAt = Date.now();
       state.ota.push({ name: req.headers['hyperk-ota-firmware-name'], size: req.headers['hyperk-ota-firmware-size'], hasPayload: data.includes(FIRMWARE) });
       return send(200, 'text/plain', 'OK');
     }
@@ -166,6 +166,8 @@ async function shot(page, name) {
   const browser = await chromium.launch();
   const context = await browser.newContext({ viewport: { width: 430, height: 900 }, deviceScaleFactor: shotDir ? 2 : 1 });
   const page = await context.newPage();
+  // the page waits ten seconds for the LEDs before an upload; one is enough here
+  await page.addInitScript(() => { window.HYPERK_LED_WAIT_MS = 1000; });
   const problems = [];
   page.on('pageerror', (e) => problems.push('page error: ' + e.message));
   page.on('console', (m) => { if (m.type() === 'error') problems.push('console: ' + m.text()); });
@@ -235,7 +237,7 @@ async function shot(page, name) {
   manifest = { tag: RUNNING_BUILD, files };
   await page.click('#otaCheckBtn');
   await page.waitForFunction(() => !/Checking/.test(document.getElementById('otaMsg').textContent));
-  check('same release: up to date, nothing to install', /Up to date/.test(await page.textContent('#otaMsg')) && !(await page.isVisible('#otaInstallBtn')), await page.textContent('#otaMsg'));
+  check('same release: up to date, can be installed again', /Up to date/.test(await page.textContent('#otaMsg')) && (await page.textContent('#otaInstallBtn')) === 'Install again' && (await page.isVisible('#otaInstallBtn')), await page.textContent('#otaMsg'));
 
   manifest = { tag: 'daylight-v18', files: files.filter((f) => !f.name.includes('esp8266')) };
   await page.click('#otaCheckBtn');
@@ -253,6 +255,8 @@ async function shot(page, name) {
   const ota = state.ota[0];
   check('the file for this board is sent to the stock update address', ota && ota.name === 'OTA_Hyperk_0.0.6_esp8266.bin' && ota.size === String(FIRMWARE.length) && ota.hasPayload, ota);
   check('the LED stream is paused before the upload starts', same(state.events, ['pause 240', 'ota while paused']), state.events);
+  check('the upload waits until the LEDs are off', state.otaAt - state.pausedAt >= 1000, state.otaAt - state.pausedAt);
+  check('no status request while the firmware is written', !(state.statusAt || []).some((t) => t > state.pausedAt), (state.statusAt || []).filter((t) => t > state.pausedAt).length);
   check('success is reported', /Update successful/.test(await page.textContent('#otaMsg')), await page.textContent('#otaMsg'));
 
   manifest = { tag: 'daylight-v18', files: files.map((f) => ({ name: f.name, size: f.size + 1 })) };
