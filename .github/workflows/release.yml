@@ -2,7 +2,8 @@ name: Release Daylight Firmware
 
 # Builds the firmware for every supported board and publishes it as a GitHub Release.
 # Three ways to start it:
-#   1. Change the tag name in .github/daylight-release-tag and push.
+#   1. Change the tag name in .github/daylight-release-tag and push. With a line
+#      "only: esp8266" in that file it becomes a test build of that board alone.
 #   2. Push a tag "daylight-v*".
 #   3. Actions -> "Release Daylight Firmware" -> Run workflow.
 # OTA_Hyperk_<version>_<board>.bin is what the Firmware update card of the
@@ -31,6 +32,7 @@ jobs:
       contents: read
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      only: ${{ steps.tag.outputs.only }}
     steps:
       - uses: actions/checkout@v7
 
@@ -47,10 +49,19 @@ jobs:
           if [ -z "$TAG" ]; then echo "No tag name found"; exit 1; fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Releasing as $TAG"
+          # Test build: a line "only: <board>" in the tag file builds that one board,
+          # publishes it as a pre-release and leaves the update button alone.
+          ONLY=""
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref_type }}" != "tag" ]; then
+            ONLY=$(grep -m 1 '^only:' .github/daylight-release-tag | cut -d: -f2 | tr -d '[:space:]' || true)
+          fi
+          echo "only=$ONLY" >> "$GITHUB_OUTPUT"
+          echo "Boards: ${ONLY:-all}"
 
   build:
     name: "${{ matrix.group }}"
     needs: meta
+    if: needs.meta.outputs.only == '' || contains(format(' {0} ', matrix.boards), format(' {0} ', needs.meta.outputs.only))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -105,8 +116,9 @@ jobs:
           # shown in the header of the settings page so the running build is identifiable
           PLATFORMIO_BUILD_FLAGS: -DHYPERK_DAYLIGHT_BUILD=\"${{ needs.meta.outputs.tag }}\"
         run: |
+          BOARDS="${{ needs.meta.outputs.only || matrix.boards }}"
           CMD="pio run -j 2"
-          for env in ${{ matrix.boards }}; do
+          for env in $BOARDS; do
             CMD="$CMD -e $env"
           done
           eval "$CMD"
@@ -115,7 +127,7 @@ jobs:
       # Function addresses of the ESP8266 build. With them a crash address reported
       # by a device can be traced to a function. Must never stop a release.
       - name: List the symbols of the ESP8266 build
-        if: contains(matrix.boards, 'esp8266')
+        if: contains(format(' {0} ', matrix.boards), ' esp8266 ') && (needs.meta.outputs.only == '' || needs.meta.outputs.only == 'esp8266')
         run: |
           NM=$(ls ~/.platformio/packages/toolchain-xtensa*/bin/xtensa-lx106-elf-nm 2>/dev/null | head -n 1)
           ELF=$(ls .pio/build/esp8266/*.elf 2>/dev/null | head -n 1)
@@ -208,13 +220,13 @@ jobs:
         with:
           tag_name: ${{ needs.meta.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: Hyperk Daylight ${{ needs.meta.outputs.tag }}
+          name: Hyperk Daylight ${{ needs.meta.outputs.tag }}${{ needs.meta.outputs.only != '' && format(' (test build, {0} only)', needs.meta.outputs.only) || '' }}
           body_path: notes.md
           files: |
             release/*.bin
             release/*.uf2
           draft: false
-          prerelease: false
+          prerelease: ${{ needs.meta.outputs.only != '' }}
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -226,6 +238,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.meta.outputs.tag }}
+          # a test build goes to its own branch, the update button never sees it
+          BRANCH: ${{ needs.meta.outputs.only != '' && 'firmware-test' || 'firmware' }}
         run: |
           mkdir firmware
           cp release/OTA_*.bin firmware/
@@ -233,9 +247,9 @@ jobs:
           cd firmware
           python3 -c "import json,os; json.dump({'tag': os.environ['TAG'], 'files': [{'name': n, 'size': os.path.getsize(n)} for n in sorted(os.listdir('.')) if n.endswith('.bin')]}, open('latest.json', 'w'), indent=1)"
           cat latest.json
-          git init -q -b firmware
+          git init -q -b "$BRANCH"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git commit -q -m "Firmware $TAG"
-          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" firmware
+          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$BRANCH"

@@ -5,8 +5,26 @@ on:
   workflow_dispatch:
 
 jobs:
+  # Daylight fork: while .github/daylight-release-tag carries a line "only: <board>"
+  # (a test build), only that board is built here as well.
+  meta:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      only: ${{ steps.only.outputs.only }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: only
+        run: |
+          ONLY=$(grep -m 1 '^only:' .github/daylight-release-tag 2>/dev/null | cut -d: -f2 | tr -d '[:space:]' || true)
+          echo "only=$ONLY" >> "$GITHUB_OUTPUT"
+          echo "Boards: ${ONLY:-all}"
+
   build:
     name: "${{ matrix.group }}"
+    needs: meta
+    if: needs.meta.outputs.only == '' || contains(format(' {0} ', matrix.boards), format(' {0} ', needs.meta.outputs.only))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -66,7 +84,7 @@ jobs:
 
       - name: Build ${{ matrix.group }}
         run: |
-          ENVS="${{ matrix.boards }}"
+          ENVS="${{ needs.meta.outputs.only || matrix.boards }}"
           CMD="pio run -j 2"
           for env in $ENVS; do
             CMD="$CMD -e $env"
