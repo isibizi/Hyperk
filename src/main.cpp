@@ -38,6 +38,7 @@
         #include <ETH.h>
     #endif
     #include <Update.h>
+    #include <atomic>
 #elif defined(ARDUINO_ARCH_RP2040) || defined(ARDUINO_ARCH_RP2350)
     #include <WiFi.h>
     #include <LEAmDNS.h>
@@ -157,6 +158,13 @@ void setup() {
         {
             Log::SERIAL_LOG("Connected → ", WiFi.localIP());
         }
+
+        #if defined(ARDUINO_ARCH_ESP32)
+            // register recovery procedure if not in AP/ethernet mode
+            if (!inAPMode) {
+                WifiRecovery::registerEventHandler();
+            }
+        #endif                    
     }
 
     if (!inAPMode) {
@@ -219,6 +227,11 @@ void loop()
     #if !defined(ARDUINO_ARCH_ESP32)
         if (!inAPMode) {
             MDNS.update();
+        }
+    #elif defined(ARDUINO_ARCH_ESP32)
+        if (!inAPMode && !hasEthernet) {
+            // wifi recovery routine
+            WifiRecovery::processWiFiRecovery();
         }
     #endif
 

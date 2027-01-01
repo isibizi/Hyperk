@@ -68,8 +68,8 @@ The interface on port 80 belongs to the upstream project and offers no file pick
 **Over the network.** The device does accept an upload on its own `/ota` address, the interface simply never offers it. Download `OTA_Hyperk_<version>_esp8266.bin` from the release page and send it, replacing the address with your device and the size with the real byte size of the file you downloaded:
 
 ```
-curl -F "update=@OTA_Hyperk_0.0.5_esp8266.bin;filename=firmware.bin" \
-     -H "hyperk-ota-firmware-name: OTA_Hyperk_0.0.5_esp8266.bin" \
+curl -F "update=@OTA_Hyperk_0.0.6_esp8266.bin;filename=firmware.bin" \
+     -H "hyperk-ota-firmware-name: OTA_Hyperk_0.0.6_esp8266.bin" \
      -H "hyperk-ota-firmware-size: 493264" \
      http://hyperk.local/ota
 ```
@@ -79,7 +79,7 @@ The file name must contain the board name, `esp8266`, and the size must match th
 **Over USB.** Take `Hyperk_<version>_esp8266.bin` and write it to address `0x0`, either with `esptool` or with the browser based tool at [espressif.github.io/esptool-js](https://espressif.github.io/esptool-js/). Do not erase the flash first, that would wipe your WiFi credentials and LED configuration.
 
 ```
-esptool --chip esp8266 --port /dev/ttyUSB0 write_flash 0x0 Hyperk_0.0.5_esp8266.bin
+esptool --chip esp8266 --port /dev/ttyUSB0 write_flash 0x0 Hyperk_0.0.6_esp8266.bin
 ```
 
 Afterwards every update goes through the **Firmware update** card on `http://hyperk.local:8080/`.

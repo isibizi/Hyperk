@@ -144,7 +144,7 @@ main.container{max-width:48rem}
 
 <article>
   <header><strong>Firmware update</strong></header>
-  <p class="muted"><small>The main Hyperk page can only install updates from the official release server. Here you can upload a firmware file yourself, for example <code>OTA_Hyperk_0.0.5_esp8266.bin</code> from your own release page.</small></p>
+  <p class="muted"><small>The main Hyperk page can only install updates from the official release server. Here you can upload a firmware file yourself, for example <code>OTA_Hyperk_0.0.6_esp8266.bin</code> from your own release page.</small></p>
   <input id="fwFile" type="file" accept=".bin">
   <button type="button" id="fwBtn" class="secondary" onclick="uploadFirmware()">Upload and flash</button>
   <progress id="fwProgress" value="0" max="100" style="display:none"></progress>
